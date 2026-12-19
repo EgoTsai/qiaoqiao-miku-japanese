@@ -207,7 +207,9 @@ function syncChromeUI() {
   const nextL = getNextLesson();
   const quickBtn = document.getElementById("quick-continue-btn");
   if (quickBtn && nextL) {
-    quickBtn.textContent = clearedCount === 0 ? "▶ 開始第 1 關！" : `▶ 繼續：${shortLessonName(nextL.title)}`;
+    const nextIdx = allLessons.findIndex((l) => l.id === nextL.id) + 1;
+    quickBtn.textContent = clearedCount === 0 ? "▶ 開始第 1 關！" : `▶ 繼續第 ${nextIdx} 關！`;
+    quickBtn.title = shortLessonName(nextL.title);
     quickBtn.onclick = () => startLesson(nextL.id);
   }
 
@@ -862,6 +864,77 @@ function updateLessonTopbar() {
   }
 }
 
+const BUDDY_IMAGES = {
+  idle: "./assets/mascot.jpg",
+  happy: "./assets/mascot_happy.jpg",
+  cheer: "./assets/mascot_cheer.jpg"
+};
+
+const BUDDY_TAP_LINES = [
+  "加油喬喬！我就在旁邊陪你數拍子喔 🎵",
+  "慢慢聽、不著急，你每天都在變強喔 💚",
+  "初音未來在舞台上等你聽懂每一首歌 ✨",
+  "再聽一次發音吧！耳朵很快就會記住囉 🎧"
+];
+
+function preloadBuddyImages() {
+  Object.values(BUDDY_IMAGES).forEach((src) => {
+    const img = new Image();
+    img.src = src;
+  });
+}
+
+function updateBuddy(mood = "idle", message = "") {
+  const panel = document.getElementById("lesson-buddy-panel");
+  const img = document.getElementById("buddy-avatar-img");
+  const speech = document.getElementById("buddy-speech");
+  const comboTag = document.getElementById("buddy-combo-tag");
+  const workspace = document.getElementById("lesson-workspace");
+  if (!panel || !img || !speech) return;
+
+  if (workspace) {
+    workspace.classList.toggle("is-complete", Boolean(session && session.phase === "complete"));
+  }
+
+  panel.classList.remove("mood-idle", "mood-happy", "mood-cheer");
+  panel.classList.add(`mood-${mood}`);
+  img.src = BUDDY_IMAGES[mood] || BUDDY_IMAGES.idle;
+
+  if (message) {
+    speech.textContent = message;
+  }
+
+  if (comboTag) {
+    const c = session ? session.combo : 0;
+    if (c >= 2 && session?.phase !== "complete") {
+      comboTag.hidden = false;
+      comboTag.textContent = `🔥 ${c} COMBO!`;
+    } else {
+      comboTag.hidden = true;
+    }
+  }
+}
+
+function getStepBuddyPrompt(step) {
+  if (step._isRetry) return "剛才這題我們再練一次！這次一定秒過 💪";
+  switch (step.kind) {
+    case "intro":
+      return "先按藍色喇叭多聽兩次，跟著我一起唸出來喔 🎵";
+    case "listen_pick":
+      return "豎起耳朵聽發音～太快的話可以按旁邊的「🐢 慢速」喔！";
+    case "choice":
+      return "看清楚題目，選出你覺得最像的那一張卡片吧 ✨";
+    case "match_pairs":
+      return "配對消消樂時間！先點左邊、再點右邊把它們消光光 🎶";
+    case "word_bank":
+      return "聽完歌詞後，把下面的日文積木照順序排上去吧 🧩";
+    case "trace":
+      return "跟著淡綠色的字範慢慢描寫一次，寫完手就會記住囉 ✍️";
+    default:
+      return "我在旁邊陪你練習，照自己的節奏慢慢來喔 💚";
+  }
+}
+
 function renderLessonStep() {
   if (!session) return;
   updateLessonTopbar();
@@ -878,6 +951,8 @@ function renderLessonStep() {
   session.bankPicked = [];
   session.traceDone = false;
   session.matchState = null;
+
+  updateBuddy(step._isRetry ? "cheer" : "idle", getStepBuddyPrompt(step));
 
   const stage = document.getElementById("lesson-stage");
   if (!stage) return;
@@ -1147,11 +1222,16 @@ function handleMatchTap(tile, step) {
           title: "🎉 4 組配對全部消光光！",
           sub: "節奏超順手，記憶力又升級啦！"
         };
+        updateBuddy("happy", "哇塞！4 組全部秒消光光，喬喬超厲害 ✨🎶");
+        renderLessonFooter();
+      } else {
+        updateBuddy("happy", `太順手了！已經消掉 ${ms.matchedIds.size} 組，繼續把剩下的消完 🎵`);
         renderLessonFooter();
       }
     } else {
       session.combo = 0;
       playNoteSound("miss");
+      updateBuddy("cheer", "這兩個不是一對喔～再試一次，我幫你加油 💪");
       const lEl = document.querySelector(`#match-left-col .match-tile[data-pair-id="${CSS.escape(lId)}"]`);
       const rEl = document.querySelector(`#match-right-col .match-tile[data-pair-id="${CSS.escape(rId)}"]`);
       [lEl, rEl].forEach((el) => {
@@ -1294,6 +1374,7 @@ function renderLessonFooter() {
         title: "✍️ 寫得好工整！手寫記憶力 UP!",
         sub: `記住「${step.char}」的樣子囉！`
       };
+      updateBuddy("happy", `寫得超漂亮的！「${step.char}」已經印在腦海裡囉 ✨`);
       renderLessonFooter();
     });
     return;
@@ -1349,11 +1430,17 @@ function checkCurrentAnswer() {
     playNoteSound("perfect", session.combo);
     if (step.answerSpeak) setTimeout(() => sayJp(step.answerSpeak), 160);
     const praises = ["🎉 太棒了！PERFECT!", "✨ 超級準！節奏滿分！", "💚 秒答成功！初音為你拍手！"];
+    const buddyCheers = [
+      "耶～答對啦！喬喬的耳朵越來越厲害囉 💚✨",
+      "PERFECT！這個節奏感簡直滿分 🎵⭐",
+      "太強了！初音在舞台上為你大力拍手 👏🌸"
+    ];
     session.feedback = {
       ok: true,
       title: praises[session.combo % praises.length],
       sub: step.explain || `正解：${step.answerDisplay}`
     };
+    updateBuddy("happy", buddyCheers[session.combo % buddyCheers.length]);
   } else {
     session.combo = 0;
     session.hearts = Math.max(1, session.hearts - 1);
@@ -1371,6 +1458,7 @@ function checkCurrentAnswer() {
       title: `正解是：${step.answerDisplay}`,
       sub: `${step.explain || "沒關係，多聽一次馬上就記住！"}（待會會再出來幫你複習喔 💪）`
     };
+    updateBuddy("cheer", "沒關係喔！我幫你把這題留到最後再練一次，一定沒問題 💪💖");
   }
 
   updateLessonTopbar();
@@ -1419,11 +1507,12 @@ function renderLessonComplete() {
   playNoteSound("fullcombo");
 
   const stage = document.getElementById("lesson-stage");
+  updateBuddy("happy", "恭喜過關！！");
   if (stage) {
     stage.innerHTML = `
       <div class="celebration-view">
         <div class="celebration-avatar-wrap">
-          <img src="./assets/mascot.jpg" alt="初音小老師慶祝" class="celebration-avatar" />
+          <img src="./assets/mascot_happy.jpg" alt="初音小幫手歡呼慶祝" class="celebration-avatar" />
         </div>
         <h2 class="celebration-title">🎉 關卡完成！FULL CLEAR!</h2>
         <div style="font-size:16px;font-weight:800;color:var(--text-muted);">
@@ -1562,6 +1651,23 @@ function bindGlobalEvents() {
     closeLessonModal(false);
   });
 
+  // Tap Miku Practice Buddy to cheer & replay audio
+  let buddyTapCount = 0;
+  document.getElementById("buddy-avatar-btn")?.addEventListener("click", () => {
+    const btn = document.getElementById("buddy-avatar-btn");
+    if (btn) {
+      btn.classList.remove("is-wiggle");
+      void btn.offsetWidth;
+      btn.classList.add("is-wiggle");
+    }
+    playNoteSound("pop");
+    const step = session?.steps?.[session.index];
+    if (step?.speak) sayJp(step.speak);
+    const line = BUDDY_TAP_LINES[buddyTapCount % BUDDY_TAP_LINES.length];
+    buddyTapCount += 1;
+    updateBuddy(session?.phase === "feedback" && session?.feedback && !session.feedback.ok ? "cheer" : "happy", line);
+  });
+
   // Sheet overlays close
   for (const [overlayId, closeId] of [
     ["guide-modal", "guide-close"],
@@ -1622,9 +1728,11 @@ function bindGlobalEvents() {
 }
 
 function init() {
+  preloadBuddyImages();
   bindGlobalEvents();
   syncChromeUI();
   renderPath();
+  window.__mikuDebug = () => ({ state, session });
 
   // 支援 URL 預覽／自動化測試參數 (?tab=kana / ?demoLesson=u1_l1&demoStep=2)
   const params = new URLSearchParams(window.location.search);

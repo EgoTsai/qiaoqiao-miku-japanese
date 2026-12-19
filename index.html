@@ -145,22 +145,55 @@
     </aside>
   </div>
 
-  <!-- Fullscreen Focused Lesson Player (Duolingo Style) -->
+  <!-- Fullscreen Focused Lesson Player (Duolingo Style + Miku Practice Buddy) -->
   <div class="lesson-modal" id="lesson-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-label="專注闖關練習">
-    <div class="lesson-top">
-      <button type="button" class="lesson-close-btn" id="lesson-close-btn" aria-label="離開本關">✕</button>
-      <div class="lesson-progress-wrap" aria-label="闖關進度">
-        <div class="lesson-progress-track">
-          <div class="lesson-progress-fill" id="lesson-progress-fill" style="width: 0%">
-            <span class="lesson-progress-shine"></span>
+    <!-- Dreamy Musical Stage Backdrop -->
+    <div class="lesson-bg-stage" aria-hidden="true"></div>
+    <div class="lesson-bg-notes" aria-hidden="true">
+      <span class="bg-note n1">♪</span>
+      <span class="bg-note n2">♫</span>
+      <span class="bg-note n3">✨</span>
+      <span class="bg-note n4">🌸</span>
+      <span class="bg-note n5">🎵</span>
+      <span class="bg-note n6">♫</span>
+      <span class="bg-note n7">⭐</span>
+      <span class="bg-note n8">♪</span>
+    </div>
+
+    <div class="lesson-top-wrap">
+      <div class="lesson-top">
+        <button type="button" class="lesson-close-btn" id="lesson-close-btn" aria-label="離開本關">✕</button>
+        <div class="lesson-progress-wrap" aria-label="闖關進度">
+          <div class="lesson-progress-track">
+            <div class="lesson-progress-fill" id="lesson-progress-fill" style="width: 0%">
+              <span class="lesson-progress-shine"></span>
+            </div>
           </div>
         </div>
+        <div class="lesson-hearts" id="lesson-hearts" title="溫柔愛心提示">❤️ <b>5</b></div>
       </div>
-      <div class="lesson-hearts" id="lesson-hearts" title="溫柔愛心提示">❤️ <b>5</b></div>
     </div>
 
     <div class="lesson-body">
-      <div class="lesson-stage" id="lesson-stage"></div>
+      <div class="lesson-workspace" id="lesson-workspace">
+        <!-- Interactive Miku Helper Panel -->
+        <aside class="lesson-buddy-panel mood-idle" id="lesson-buddy-panel" aria-label="初音小幫手陪練區">
+          <div class="buddy-speech" id="buddy-speech">嗨喬喬！我在旁邊陪你一起練習喔 🎵</div>
+          <button type="button" class="buddy-avatar-btn" id="buddy-avatar-btn" title="點初音小幫手幫你加油或重唸發音">
+            <img src="./assets/mascot.jpg" alt="初音小幫手" class="buddy-avatar-img" id="buddy-avatar-img" />
+            <span class="buddy-combo-tag" id="buddy-combo-tag" hidden>🔥 2 COMBO!</span>
+          </button>
+          <div class="buddy-meta">
+            <span class="buddy-name-pill">🎵 初音小幫手</span>
+            <span class="buddy-tap-hint">點我幫你加油 / 重聽</span>
+          </div>
+        </aside>
+
+        <!-- Focused Exercise Card -->
+        <div class="lesson-stage-card">
+          <div class="lesson-stage" id="lesson-stage"></div>
+        </div>
+      </div>
     </div>
 
     <div class="lesson-footer" id="lesson-footer">
