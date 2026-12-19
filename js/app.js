@@ -1,10 +1,10 @@
 /**
  * 喬喬的初音日文音樂學園 v2 — 多鄰國風格「單一路線・專注闖關」互動主程式
  */
-import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js";
-import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js";
-import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js";
-import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio, isLineInAppBrowser } from "./audio.js";
+import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js?v=20261219e";
+import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js?v=20261219e";
+import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js?v=20261219e";
+import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio, isLineInAppBrowser } from "./audio.js?v=20261219e";
 
 const STORAGE_V2 = "qiaoqiao_miku_jp_v2";
 const STORAGE_V1 = "qiaoqiao_miku_jp_v1";

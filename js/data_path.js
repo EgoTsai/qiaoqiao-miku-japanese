@@ -7,8 +7,8 @@
  * 4. word_bank (日文積木組句)
  * 5. trace (50 音描紅一筆練)
  */
-import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA } from "./data_kana.js";
-import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS } from "./data_curriculum.js";
+import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA } from "./data_kana.js?v=20261219e";
+import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS } from "./data_curriculum.js?v=20261219e";
 
 const kanaMap = Object.fromEntries(BASIC_KANA.map((k) => [k.h, k]));
 const vocabById = Object.fromEntries(VOCAB_LIST.map((v) => [v.id, v]));
