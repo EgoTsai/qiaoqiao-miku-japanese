@@ -4,7 +4,7 @@
 import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js";
 import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js";
 import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js";
-import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio } from "./audio.js";
+import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio, isLineInAppBrowser } from "./audio.js";
 
 const STORAGE_V2 = "qiaoqiao_miku_jp_v2";
 const STORAGE_V1 = "qiaoqiao_miku_jp_v1";
@@ -724,6 +724,13 @@ function renderProfile() {
         </div>
         <div class="toggle-row">
           <div>
+            <div style="font-weight:900;font-size:15px;">💬 複製 LINE 專用外部開啟連結</div>
+            <div style="font-size:12.5px;color:var(--text-muted);font-weight:600;">傳到 LINE 點擊會直接以 Chrome / Safari 開啟，聲音 100% 正常！</div>
+          </div>
+          <button type="button" class="btn-3d btn-ghost btn-sm" id="copy-line-link-btn">📋 複製連結</button>
+        </div>
+        <div class="toggle-row">
+          <div>
             <div style="font-weight:900;font-size:15px;">🔓 自由跳關探索模式</div>
             <div style="font-size:12.5px;color:var(--text-muted);font-weight:600;">開啟後可直接點選全部 32 關試玩；關閉則恢復多鄰國單向循序解鎖</div>
           </div>
@@ -764,6 +771,15 @@ function renderProfile() {
     playNoteSound("perfect", 3);
     sayJp("こんにちは！きょうもいっしょにがんばろうね！");
     showToast("🔊 正在播放初音日語語音，請確認手機媒體音量喔！");
+  });
+
+  document.getElementById("copy-line-link-btn")?.addEventListener("click", () => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}?openExternalBrowser=1`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(() => showToast("📋 已複製 LINE 專用外部開啟連結！")).catch(() => showToast(shareUrl));
+    } else {
+      showToast(shareUrl);
+    }
   });
 
   document.getElementById("toggle-unlock-all")?.addEventListener("click", () => {
@@ -1017,14 +1033,15 @@ function renderLessonStep() {
 
   if (step.kind === "listen_pick") {
     const isShortOpt = step.options.every((o) => String(o.label).length <= 3);
+    const isCompact2x2 = step.options.every((o) => String(o.label).length <= 7);
     stage.innerHTML = `
       <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
       <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
-      <div class="audio-btn-group" style="margin: 4px 0 8px;">
+      <div class="audio-btn-group" style="margin: 2px 0 4px;">
         <button type="button" class="big-speaker-btn" id="step-play-btn" aria-label="播放日文發音">🔊</button>
         <button type="button" class="slow-turtle-btn" id="step-slow-btn" aria-label="慢速播放">🐢 慢速</button>
       </div>
-      <div class="options-grid">
+      <div class="options-grid ${isCompact2x2 ? "is-grid-2x2" : ""}">
         ${step.options
           .map(
             (opt, idx) => `
@@ -1049,6 +1066,7 @@ function renderLessonStep() {
   if (step.kind === "choice") {
     const isLongHero = String(step.heroText || "").length > 4;
     const isShortOpt = step.options.every((o) => String(o.label).length <= 4);
+    const isCompact2x2 = step.options.every((o) => String(o.label).length <= 7);
     stage.innerHTML = `
       <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
       <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
@@ -1056,7 +1074,7 @@ function renderLessonStep() {
         <div class="prompt-hero-text ${isLongHero ? "is-sentence" : ""}">${escapeHtml(step.heroText)}</div>
         ${step.speak ? `<button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊</button>` : ""}
       </div>
-      <div class="options-grid">
+      <div class="options-grid ${isCompact2x2 ? "is-grid-2x2" : ""}">
         ${step.options
           .map(
             (opt, idx) => `
@@ -1749,7 +1767,38 @@ function bindGlobalEvents() {
   });
 }
 
+function setupLineBrowserBanner() {
+  const params = new URLSearchParams(window.location.search);
+  const inLine = isLineInAppBrowser() || params.get("demoLine") === "1";
+  const banner = document.getElementById("line-open-banner");
+  if (!inLine || !banner) return;
+
+  const isAndroid = /Android/i.test(navigator.userAgent || "");
+  const btn = document.getElementById("line-open-ext-btn");
+  const sub = document.getElementById("line-banner-sub");
+  const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+
+  if (btn) {
+    if (isAndroid) {
+      const noScheme = cleanUrl.replace(/^https?:\/\//i, "");
+      btn.href = `intent://${noScheme}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`;
+      btn.textContent = "🌐 用 Chrome / 預設瀏覽器開啟";
+    } else {
+      btn.href = `${cleanUrl}?openExternalBrowser=1`;
+      btn.textContent = "🌐 外部瀏覽器開啟";
+      if (sub) sub.textContent = "若未跳轉，請點 LINE 右下角「↗ / ⋮」→「以預設瀏覽器開啟」";
+    }
+  }
+
+  document.getElementById("line-banner-close")?.addEventListener("click", () => {
+    banner.hidden = true;
+  });
+
+  banner.hidden = false;
+}
+
 function init() {
+  setupLineBrowserBanner();
   preloadBuddyImages();
   bindGlobalEvents();
   syncChromeUI();

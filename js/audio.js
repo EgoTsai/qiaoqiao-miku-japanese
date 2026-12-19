@@ -10,8 +10,14 @@ let cachedJaVoice = null;
 let audioCtx = null;
 let sharedAudio = null;
 let activeUtterance = null;
+let activeWebAudioSource = null;
 let gestureUnlocked = false;
 const preloadedUrls = new Set();
+const decodedBufferCache = new Map();
+
+export function isLineInAppBrowser() {
+  return typeof navigator !== "undefined" && /\bLine\//i.test(navigator.userAgent || "");
+}
 
 function cleanJpText(text) {
   return String(text || "")
@@ -175,6 +181,14 @@ function speakViaWebSpeechFallback(clean, { rate = 0.9, pitch = 1.08, onEnd } = 
 }
 
 export function stopJapaneseAudio() {
+  if (activeWebAudioSource) {
+    try {
+      activeWebAudioSource.stop();
+    } catch {
+      // ignore
+    }
+    activeWebAudioSource = null;
+  }
   if (sharedAudio) {
     try {
       sharedAudio.pause();
@@ -194,17 +208,69 @@ export function stopJapaneseAudio() {
   }
 }
 
+async function playMp3ViaWebAudio(mp3Url, mp3Rate, onEnd) {
+  const ctx = getAudioCtx();
+  if (!ctx) return false;
+  if (ctx.state === "suspended") {
+    try {
+      await ctx.resume();
+    } catch {
+      return false;
+    }
+  }
+  let audioBuf = decodedBufferCache.get(mp3Url);
+  if (!audioBuf) {
+    const resp = await fetch(mp3Url, { cache: "force-cache" });
+    if (!resp.ok) return false;
+    const ab = await resp.arrayBuffer();
+    audioBuf = await ctx.decodeAudioData(ab.slice(0));
+    decodedBufferCache.set(mp3Url, audioBuf);
+  }
+  if (activeWebAudioSource) {
+    try {
+      activeWebAudioSource.stop();
+    } catch {
+      // ignore
+    }
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuf;
+  src.playbackRate.value = mp3Rate;
+  const gain = ctx.createGain();
+  gain.gain.value = 1.15;
+  src.connect(gain);
+  gain.connect(ctx.destination);
+  activeWebAudioSource = src;
+  src.onended = () => {
+    if (activeWebAudioSource === src) activeWebAudioSource = null;
+    if (onEnd) onEnd();
+  };
+  src.start(0);
+  return true;
+}
+
 export function speakJapanese(text, { rate = 0.92, pitch = 1.08, onEnd, onBlocked } = {}) {
   const clean = cleanJpText(text);
   if (!clean) return false;
 
   const mp3Url = resolveAudioUrl(clean);
+  const mp3Rate = rate <= 0.75 ? 0.72 : 1.0;
+
+  // 在 LINE 內建 WebView 優先改用 Web Audio decodeAudioData 播放 MP3，繞過 LINE 內建瀏覽器對 <audio> 標籤的靜音封鎖！
+  if (mp3Url && isLineInAppBrowser()) {
+    playMp3ViaWebAudio(mp3Url, mp3Rate, onEnd).then((ok) => {
+      if (!ok) speakViaWebSpeechFallback(clean, { rate, pitch, onEnd });
+    }).catch(() => {
+      speakViaWebSpeechFallback(clean, { rate, pitch, onEnd });
+    });
+    return true;
+  }
+
   const audio = getSharedAudio();
 
   if (mp3Url && audio) {
     try {
-      audio.pause();
-      const mp3Rate = rate <= 0.75 ? 0.72 : 1.0;
+      stopJapaneseAudio();
       audio.defaultPlaybackRate = mp3Rate;
       audio.playbackRate = mp3Rate;
       audio.src = mp3Url;
@@ -215,7 +281,9 @@ export function speakJapanese(text, { rate = 0.92, pitch = 1.08, onEnd, onBlocke
         if (onEnd) onEnd();
       };
       audio.onerror = () => {
-        speakViaWebSpeechFallback(clean, { rate, pitch, onEnd });
+        playMp3ViaWebAudio(mp3Url, mp3Rate, onEnd).catch(() =>
+          speakViaWebSpeechFallback(clean, { rate, pitch, onEnd })
+        );
       };
 
       const p = audio.play();
@@ -224,7 +292,9 @@ export function speakJapanese(text, { rate = 0.92, pitch = 1.08, onEnd, onBlocke
           if (err && err.name === "NotAllowedError") {
             if (onBlocked) onBlocked();
           } else if (err && err.name !== "AbortError") {
-            speakViaWebSpeechFallback(clean, { rate, pitch, onEnd });
+            playMp3ViaWebAudio(mp3Url, mp3Rate, onEnd).catch(() =>
+              speakViaWebSpeechFallback(clean, { rate, pitch, onEnd })
+            );
           }
         });
       }

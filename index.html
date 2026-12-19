@@ -7,12 +7,37 @@
   <meta name="description" content="專為喬喬設計的多鄰國風格單一路線日文自主學習網站：3 年從 50 音零基礎到聽懂初音未來日文歌曲。" />
   <link rel="icon" type="image/jpeg" href="./assets/mascot.jpg" />
   <link rel="apple-touch-icon" href="./assets/mascot.jpg" />
+  <script>
+    (function () {
+      var ua = navigator.userAgent || "";
+      if (/\bLine\//i.test(ua)) {
+        try {
+          var u = new URL(window.location.href);
+          if (u.searchParams.get("openExternalBrowser") !== "1") {
+            u.searchParams.set("openExternalBrowser", "1");
+            window.location.replace(u.toString());
+          }
+        } catch (e) {}
+      }
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700;800&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/style.css?v=20261219d" />
 </head>
 <body>
+  <!-- LINE In-App Browser Smart Redirect Banner (Shown ONLY inside LINE WebView) -->
+  <div class="line-banner" id="line-open-banner" hidden>
+    <div class="line-banner-text">
+      <b>🔊 LINE 內建瀏覽器可能會沒聲音</b>
+      <span id="line-banner-sub">建議切換到手機預設瀏覽器，發音最順暢！</span>
+    </div>
+    <div class="line-banner-actions">
+      <a class="btn-3d btn-primary btn-sm" id="line-open-ext-btn" href="#">🌐 用預設瀏覽器開啟</a>
+      <button type="button" class="line-banner-close" id="line-banner-close" aria-label="關閉提示">✕</button>
+    </div>
+  </div>
   <!-- Mobile / Tablet Slim Top Stats Bar -->
   <header class="mobile-topbar" aria-label="學習狀態列">
     <div class="mobile-brand">
@@ -228,6 +253,6 @@
   <!-- Gentle Floating Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=20261219d"></script>
 </body>
 </html>
