@@ -99,14 +99,16 @@ export function playNoteSound(type = "perfect", combo = 1) {
   };
 
   if (type === "perfect") {
-    // 隨連擊數微微升高的清脆日系電音和弦！
-    const semitoneBoost = Math.min(combo, 12) * 0.5;
+    // 多鄰國風格明亮上揚雙音清脆和弦
+    const semitoneBoost = Math.min(combo, 12) * 0.4;
     const mult = Math.pow(2, semitoneBoost / 12);
-    playTone(587.33 * mult, 0, 0.16, 0.13, "triangle");      // D5
-    playTone(880.0 * mult, 0.04, 0.22, 0.11, "sine");        // A5
+    playTone(587.33 * mult, 0, 0.14, 0.14, "triangle");
+    playTone(880.0 * mult, 0.055, 0.24, 0.13, "sine");
+  } else if (type === "pop") {
+    playTone(720, 0, 0.07, 0.09, "sine");
   } else if (type === "miss") {
-    playTone(210, 0, 0.18, 0.12, "sawtooth");
-    playTone(165, 0.08, 0.22, 0.10, "sawtooth");
+    playTone(230, 0, 0.14, 0.11, "triangle");
+    playTone(175, 0.07, 0.20, 0.10, "triangle");
   } else if (type === "levelup" || type === "fullcombo") {
     // 歡樂 5 音上行慶祝曲 (C5-E5-G5-B5-C6)
     const notes = [523.25, 659.25, 783.99, 987.77, 1046.5];

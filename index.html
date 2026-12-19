@@ -1,306 +1,198 @@
-<!DOCTYPE html>
-<html lang="zh-Hant" data-theme="teal">
+<!doctype html>
+<html lang="zh-Hant" data-theme="miku">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>喬喬的初音日文音樂學園｜3年聽懂初音歌詞計畫</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>喬喬的初音日文音樂學園｜每天 3 分鐘，聽懂初音在唱什麼</title>
+  <meta name="description" content="專為喬喬設計的多鄰國風格單一路線日文自主學習網站：3 年從 50 音零基礎到聽懂初音未來日文歌曲。" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&family=Noto+Sans+TC:wght@400;600;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700;800&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
+  <!-- Mobile / Tablet Slim Top Stats Bar -->
+  <header class="mobile-topbar" aria-label="學習狀態列">
+    <div class="mobile-brand">
+      <img src="./assets/mascot.jpg" alt="初音小老師" class="mini-avatar" />
+      <span>初音日文學園</span>
+    </div>
+    <div class="stat-pills">
+      <span class="stat-pill stat-streak" title="連續學習天數">🔥 <b id="m-streak">0</b></span>
+      <span class="stat-pill stat-notes" title="音符點數">🎵 <b id="m-notes">0</b></span>
+      <span class="stat-pill stat-exp" title="總經驗值">⚡ <b id="m-exp">0</b></span>
+      <button type="button" class="speed-toggle" id="m-speed-btn" title="切換日文朗讀語速">🔊 正常</button>
+    </div>
+  </header>
+
+  <!-- Duolingo-Style 3-Column App Shell -->
   <div class="app-shell">
-    <!-- 頂部初音應援舞台橫幅與玩家儀表板 -->
-    <header class="hero-stage">
-      <div class="hero-overlay"></div>
-      <div class="hero-top-controls">
-        <div class="brand-badge">🎵 MIKU SEKAI ・ 3年聽懂初音歌詞計畫</div>
-        <div class="control-pills">
-          <button class="pill-btn" id="btn-speed" title="切換日語發音語速">🔊 語速：正常</button>
-          <button class="pill-btn" id="btn-theme" title="切換舞台主題色">🎨 主題：蔥綠</button>
+    <!-- Left Navigation Sidebar (Desktop) / Bottom 3-Tab Bar (Mobile) -->
+    <nav class="left-nav" aria-label="主導覽">
+      <div class="sidebar-brand">
+        <img src="./assets/mascot.jpg" alt="初音小老師" class="brand-avatar" />
+        <div class="brand-text">
+          <div class="brand-title">初音日文學園</div>
+          <div class="brand-sub">喬喬的 3 年歌姬之路</div>
         </div>
       </div>
 
-      <div class="hero-main">
-        <div class="mascot-wrap">
-          <img src="assets/mascot.jpg" alt="初音音樂小老師" class="mascot-img" id="mascot-avatar" />
-          <span class="lv-ribbon" id="hud-lv">Lv.1</span>
-        </div>
+      <div class="nav-items">
+        <button type="button" class="nav-btn is-active" data-view="path">
+          <span class="nav-icon" aria-hidden="true">🗺️</span>
+          <span class="nav-label">學習路線</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="kana">
+          <span class="nav-icon" aria-hidden="true">🔤</span>
+          <span class="nav-label">50音字表</span>
+        </button>
+        <button type="button" class="nav-btn" data-view="profile">
+          <span class="nav-icon" aria-hidden="true">👤</span>
+          <span class="nav-label">我的檔案</span>
+        </button>
+      </div>
 
-        <div class="hero-info">
-          <h1 class="site-title">喬喬的初音日文音樂學園</h1>
-          <div class="speech-bubble" id="mascot-speech">
-            「喬喬你好呀！每天只要 10～15 分鐘，我們一步一步解鎖 50 音、遊戲單字和歌詞文法，3 年後一起聽懂初音唱的每一首歌♪」
-          </div>
-
-          <div class="hud-stats">
-            <div class="stat-pill"><span class="st-ico">🎀</span><span id="hud-title">🌱 音符見習生</span></div>
-            <div class="stat-pill"><span class="st-ico">🔥</span>連續 <b id="hud-streak">1</b> 天</div>
-            <div class="stat-pill"><span class="st-ico">🎵</span><b id="hud-notes">0</b> 音符</div>
-            <div class="stat-pill"><span class="st-ico">🎯</span>3年目標 <b id="hud-goal-pct">0%</b></div>
-          </div>
-
-          <div class="exp-bar-wrap">
-            <div class="exp-meta">
-              <span>經驗值 EXP</span>
-              <span id="hud-exp-text">0 / 100 EXP</span>
-            </div>
-            <div class="exp-track"><div class="exp-fill" id="hud-exp-fill" style="width: 0%"></div></div>
-          </div>
+      <div class="sidebar-footer">
+        <div class="sidebar-coach-chip">
+          <span class="dot-live"></span>
+          <span id="voice-status-text">日語發音就緒</span>
         </div>
       </div>
-    </header>
-
-    <!-- 6 大主導覽分頁 -->
-    <nav class="main-nav" aria-label="學習模組導覽">
-      <button class="nav-tab active" data-tab="home">🏠 今日任務＆3年星圖</button>
-      <button class="nav-tab" data-tab="kana">🔤 50音道館</button>
-      <button class="nav-tab" data-tab="arcade">🎹 節奏聽音挑戰</button>
-      <button class="nav-tab" data-tab="vocab">📚 歌詞單字</button>
-      <button class="nav-tab" data-tab="grammar">🧱 文法積木</button>
-      <button class="nav-tab" data-tab="lyrics">🎤 歌詞拆解</button>
-      <button class="nav-tab" data-tab="awards">🏆 成就＆備份</button>
     </nav>
 
-    <main class="content-area">
-      <!-- ==================== TAB 1: 今日任務 & 3年路線圖 ==================== -->
-      <section id="panel-home" class="panel active">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head">
-              <h2>✨ 今日 15 分鐘打卡任務</h2>
-              <span class="tag-pill" id="daily-date-tag">今日進度</span>
-            </div>
-            <p class="sub-note">每天完成 3 個小任務不貪多，輕鬆累積實力，3 年後自然聽懂初音！</p>
-            <div id="daily-quests-list" class="quests-list"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h2>🎧 日語語音狀態＆快速啟動</h2>
-              <span class="tag-pill ok" id="voice-status-badge">檢查中…</span>
-            </div>
-            <p class="sub-note">點下方按鈕測試日文真人發音；建議一開始先用「🐢 慢速」聽清楚每個音節喔！</p>
-            <div class="quick-sound-row">
-              <button class="btn primary" id="btn-test-jp">🔊 聽初音老師打招呼（こんにちは！）</button>
-              <button class="btn ghost" id="btn-go-arcade">🎹 直接玩 1 局節奏聽音</button>
-            </div>
-
-            <div class="weak-box" id="weak-box">
-              <div class="weak-title">🎯 錯題弱點複習箱（<span id="weak-count">0</span> 題）</div>
-              <div class="weak-desc" id="weak-desc">在節奏遊戲答錯的假名或單字會自動收在這裡，隨時可以一鍵特訓！</div>
-              <button class="btn accent hidden" id="btn-drill-weak">⚡ 立刻特訓弱點題</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="card" style="margin-top: 18px;">
-          <div class="card-head">
-            <h2>🗺️ 喬喬的 3 年聽懂初音歌詞星圖（從 0 到 N3+）</h2>
-            <span class="tag-pill">循序漸進 5 大階段</span>
-          </div>
-          <div id="roadmap-container" class="roadmap-list"></div>
-        </div>
+    <!-- Center Main View Container -->
+    <main class="center-col" id="main-content">
+      <!-- View 1: Single-Direction Winding Path (Default) -->
+      <section class="view-pane is-active" id="view-path" aria-label="單一路線學習闖關">
+        <div class="path-hero-strip" id="path-hero-strip"></div>
+        <div class="path-units-container" id="path-units-container"></div>
       </section>
 
-      <!-- ==================== TAB 2: 50 音互動道館 ==================== -->
-      <section id="panel-kana" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <h2>🔤 50 音互動道館（點字發音 ＋ 口訣 ＋ 手寫描紅）</h2>
-            <div class="seg-group" id="kana-mode-tabs">
-              <button class="seg-btn active" data-kmode="hira">平假名 (46)</button>
-              <button class="seg-btn" data-kmode="kata">片假名 (46)</button>
-              <button class="seg-btn" data-kmode="dakuten">濁音・半濁音</button>
-              <button class="seg-btn" data-kmode="yoon">拗音 (きゃ/しゅ)</button>
-            </div>
+      <!-- View 2: 50音字表 (Duolingo Characters Tab) -->
+      <section class="view-pane" id="view-kana" aria-label="50音字表與快速描寫">
+        <div class="section-top">
+          <div>
+            <h1 class="section-title">🔤 50音發音字表</h1>
+            <p class="section-sub">點任何一個假名就能聽日文發音，還能打開手寫板描寫！</p>
           </div>
-
-          <div class="kana-layout">
-            <div class="kana-board-col">
-              <div class="kana-row-filter" id="kana-row-filter"></div>
-              <div class="kana-tip-banner" id="kana-row-tip"></div>
-              <div class="kana-grid" id="kana-grid"></div>
-            </div>
-
-            <aside class="kana-detail-col" id="kana-detail-card">
-              <!-- 動態填入單字神記憶卡 + 手寫 Canvas -->
-            </aside>
+          <div class="script-switch" role="tablist" aria-label="切換假名種類">
+            <button type="button" class="seg-btn is-active" data-script="hira">平假名 あ</button>
+            <button type="button" class="seg-btn" data-script="kata">片假名 ア</button>
+            <button type="button" class="seg-btn" data-script="daku">濁音・拗音</button>
           </div>
         </div>
+        <div class="kana-board" id="kana-board"></div>
       </section>
 
-      <!-- ==================== TAB 3: 節奏聽音挑戰 (Arcade) ==================== -->
-      <section id="panel-arcade" class="panel">
-        <div class="card arcade-card">
-          <div class="card-head">
-            <h2>🎹 MIKU 節奏聽音挑戰（4 軌霓虹舞台）</h2>
-            <span class="tag-pill">支援點擊 ＆ 鍵盤 D / F / J / K</span>
-          </div>
-
-          <div class="arcade-mode-bar" id="arcade-modes">
-            <button class="seg-btn active" data-amode="hira_easy">🌱 平假名入門 (あ～な行)</button>
-            <button class="seg-btn" data-amode="hira_all">🌸 平假名全 46 音</button>
-            <button class="seg-btn" data-amode="kata_all">🎮 片假名全 46 音</button>
-            <button class="seg-btn" data-amode="vocab_listen">✨ 聽音選歌詞單字</button>
-            <button class="seg-btn" data-amode="vocab_blind">🎧 盲聽選中文意思</button>
-            <button class="seg-btn" data-amode="weak">🎯 弱點錯題特訓</button>
-          </div>
-
-          <div class="arcade-stage" id="arcade-stage">
-            <div class="arcade-hud">
-              <div class="ah-item">第 <b id="arc-qnum">0</b> / 10 題</div>
-              <div class="ah-item combo-box">🔥 COMBO <b id="arc-combo">0</b></div>
-              <div class="ah-item">⭐ 分數 <b id="arc-score">0</b></div>
-            </div>
-
-            <div class="arcade-prompt-area" id="arcade-prompt-area">
-              <div class="judge-banner" id="arc-judge">準備上台演出！</div>
-              <div class="arcade-center-cue" id="arc-cue">按下「開始演奏」聆聽日語發音，選出正確音軌！</div>
-              <div class="arcade-audio-btns" id="arc-audio-btns">
-                <button class="btn primary big-start" id="btn-arc-start">▶️ 開始演奏（10 題挑戰）</button>
-              </div>
-            </div>
-
-            <div class="lanes-grid" id="arcade-lanes">
-              <button class="lane-btn lane-0" data-lane="0" disabled><span class="lane-key">D</span><span class="lane-val">♪</span><span class="lane-sub"></span></button>
-              <button class="lane-btn lane-1" data-lane="1" disabled><span class="lane-key">F</span><span class="lane-val">♪</span><span class="lane-sub"></span></button>
-              <button class="lane-btn lane-2" data-lane="2" disabled><span class="lane-key">J</span><span class="lane-val">♪</span><span class="lane-sub"></span></button>
-              <button class="lane-btn lane-3" data-lane="3" disabled><span class="lane-key">K</span><span class="lane-val">♪</span><span class="lane-sub"></span></button>
-            </div>
-
-            <div class="arcade-result hidden" id="arcade-result"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 4: 歌詞單字閃卡 ==================== -->
-      <section id="panel-vocab" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <h2>📚 初音歌詞＆遊戲必背 100 詞（SRS 記憶閃卡）</h2>
-            <span class="tag-pill" id="vocab-master-count">已掌握 0 / 100 詞</span>
-          </div>
-
-          <div class="cat-pills" id="vocab-cat-pills"></div>
-
-          <div class="flashcard-stage">
-            <div class="flashcard" id="vocab-flashcard" title="點擊翻面看中文與例句">
-              <div class="fc-badge" id="fc-badge">遊戲必懂</div>
-              <div class="fc-jp" id="fc-jp">世界</div>
-              <div class="fc-kana" id="fc-kana">せかい</div>
-              <div class="fc-romaji" id="fc-romaji">sekai</div>
-              <div class="fc-audio-row">
-                <button class="btn ghost sm" id="fc-speak-slow">🐢 慢速唸</button>
-                <button class="btn primary sm" id="fc-speak-norm">🔊 正常唸</button>
-              </div>
-              <div class="fc-back hidden" id="fc-back">
-                <div class="fc-zh" id="fc-zh">世界</div>
-                <div class="fc-ex-box">
-                  <div class="fc-ex-jp" id="fc-ex-jp"></div>
-                  <div class="fc-ex-zh" id="fc-ex-zh"></div>
-                  <button class="btn ghost xs" id="fc-speak-ex">🔊 聽歌詞例句</button>
-                </div>
-              </div>
-              <div class="fc-hint" id="fc-hint">👆 點擊卡片翻開中文意思與例句</div>
-            </div>
-
-            <div class="fc-controls">
-              <button class="btn ghost" id="fc-prev">⬅️ 上一詞</button>
-              <button class="btn warn" id="fc-again">🔁 再多練幾次</button>
-              <button class="btn success" id="fc-know">✅ 秒懂！標記掌握 (+15 EXP)</button>
-              <button class="btn ghost" id="fc-next">下一詞 ➡️</button>
-            </div>
-          </div>
-
-          <details class="vocab-table-wrap">
-            <summary>📖 展開本分類全部單字速查表（點任一字直接發音）</summary>
-            <div class="vocab-mini-grid" id="vocab-mini-grid"></div>
-          </details>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 5: 文法積木闖關 ==================== -->
-      <section id="panel-grammar" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <h2>🧱 歌詞文法樂高積木（從 N5 助詞到 N3 感動副歌）</h2>
-            <span class="tag-pill" id="grammar-solved-count">已通關 0 題</span>
-          </div>
-
-          <div class="seg-group" id="grammar-unit-tabs"></div>
-
-          <div id="grammar-unit-view" class="grammar-view"></div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 6: 歌詞拆解＆跟讀舞台 ==================== -->
-      <section id="panel-lyrics" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <h2>🎤 互動歌詞拆解＆盲聽練耳舞台</h2>
-            <div class="seg-group" id="lyric-assist-tabs">
-              <button class="seg-btn active" data-assist="full">🔰 全輔助</button>
-              <button class="seg-btn" data-assist="noromaji">🌱 去羅馬音</button>
-              <button class="seg-btn" data-assist="blind">🎧 盲聽模式</button>
-            </div>
-          </div>
-
-          <div class="seg-group" id="song-select-tabs" style="margin-bottom: 14px;"></div>
-
-          <div class="song-stage" id="song-stage"></div>
-
-          <div class="word-inspector" id="word-inspector">
-            💡 <b>操作秘訣</b>：點擊上方歌詞中的<b>任何一個日文單字或助詞</b>，就會發音並顯示它的詞性與白話解析！
-          </div>
-        </div>
-
-        <div class="card" style="margin-top: 18px;">
-          <div class="card-head">
-            <h2>💿 初音經典名曲「曲名＋必聽關鍵字」解碼卡</h2>
-            <span class="tag-pill">點字立即聽發音</span>
-          </div>
-          <p class="sub-note">平常在 YouTube 或世界計畫聽到這些神曲時，先把這幾個關鍵字聽出來，就會超有成就感！</p>
-          <div class="classic-grid" id="classic-songs-grid"></div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 7: 成就徽章＆進度備份 ==================== -->
-      <section id="panel-awards" class="panel">
-        <div class="card">
-          <div class="card-head">
-            <h2>🏆 喬喬的初音應援成就徽章</h2>
-            <span class="tag-pill" id="ach-count">0 / 12 已解鎖</span>
-          </div>
-          <div class="ach-grid" id="ach-grid"></div>
-        </div>
-
-        <div class="card" style="margin-top: 18px;">
-          <div class="card-head">
-            <h2>👨‍👩‍👧 家長安心區：進度備份與跨裝置同步</h2>
-          </div>
-          <p class="sub-note">學習進度會自動保存在這台裝置的瀏覽器；如果要從平板換到電腦繼續練，可以匯出備份檔！</p>
-          <div class="backup-row">
-            <button class="btn primary" id="btn-export-save">💾 下載進度備份 (.json)</button>
-            <label class="btn ghost file-btn">
-              📂 匯入進度備份
-              <input type="file" id="input-import-save" accept=".json" hidden />
-            </label>
-            <button class="btn danger-ghost" id="btn-reset-save">🗑️ 重置全部進度</button>
-          </div>
-        </div>
+      <!-- View 3: 我的檔案 (Progress, Badges, Themes, Classic Song Keywords, Parent Backup) -->
+      <section class="view-pane" id="view-profile" aria-label="我的學習檔案與設定">
+        <div id="profile-container"></div>
       </section>
     </main>
 
-    <footer class="site-footer">
-      🎵 喬喬的初音日文音樂學園（MIKU SEKAI 3年計畫）｜每天 15 分鐘，一起聽懂初音唱的每一首歌！
-    </footer>
+    <!-- Right Companion Rail (Desktop Only) -->
+    <aside class="right-rail" aria-label="每日節奏與小老師">
+      <div class="rail-stats">
+        <span class="stat-pill stat-streak" title="連續學習天數">🔥 <b id="d-streak">0</b></span>
+        <span class="stat-pill stat-notes" title="音符點數">🎵 <b id="d-notes">0</b></span>
+        <span class="stat-pill stat-exp" title="經驗值">⚡ <b id="d-exp">0</b></span>
+        <button type="button" class="speed-toggle" id="d-speed-btn" title="切換日文朗讀語速">🔊 正常</button>
+      </div>
+
+      <!-- Daily Rhythm Card -->
+      <div class="rail-card daily-card">
+        <div class="rail-card-head">
+          <span class="rail-card-title">🎯 今日節奏目標</span>
+          <span class="rail-card-meta" id="daily-goal-label">0 / 2 關</span>
+        </div>
+        <div class="mini-progress-track">
+          <div class="mini-progress-fill" id="daily-goal-fill" style="width: 0%"></div>
+        </div>
+        <p class="rail-hint" id="daily-goal-hint">只要完成 1 關（約 3 分鐘），就能延續連勝火焰 🔥！</p>
+        <button type="button" class="btn-3d btn-primary btn-block" id="quick-continue-btn">
+          ▶ 繼續下一關
+        </button>
+      </div>
+
+      <!-- Coach Mascot Card -->
+      <div class="rail-card coach-card">
+        <div class="coach-row">
+          <img src="./assets/mascot.jpg" alt="初音小老師" class="coach-avatar" />
+          <div class="coach-bubble" id="coach-message">
+            嗨喬喬！照著路線一關一關點亮，3 年後一起聽懂初音的每一首歌 🎵
+          </div>
+        </div>
+        <div class="year-goal-box">
+          <div class="year-goal-head">
+            <span>🌟 3 年聽懂初音進度</span>
+            <b id="total-lessons-label">0 / 32 關</b>
+          </div>
+          <div class="mini-progress-track">
+            <div class="mini-progress-fill is-pink" id="total-lessons-fill" style="width: 0%"></div>
+          </div>
+          <div class="level-badge-line">
+            <span id="rail-level-text">Lv.1</span>
+            <span id="rail-title-text">🌱 音符見習生</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Tip Card -->
+      <div class="rail-card tip-card">
+        <div class="rail-card-title">🎹 鍵盤小秘技</div>
+        <p class="rail-hint">答題時可直接按數字鍵 <kbd>1</kbd>～<kbd>4</kbd> 選卡，按 <kbd>Enter</kbd> 送出或下一題，按 <kbd>R</kbd> 重聽發音！</p>
+      </div>
+    </aside>
   </div>
 
-  <!-- 升級／成就彈出慶祝吐司 -->
-  <div class="toast" id="toast"></div>
+  <!-- Fullscreen Focused Lesson Player (Duolingo Style) -->
+  <div class="lesson-modal" id="lesson-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-label="專注闖關練習">
+    <div class="lesson-top">
+      <button type="button" class="lesson-close-btn" id="lesson-close-btn" aria-label="離開本關">✕</button>
+      <div class="lesson-progress-wrap" aria-label="闖關進度">
+        <div class="lesson-progress-track">
+          <div class="lesson-progress-fill" id="lesson-progress-fill" style="width: 0%">
+            <span class="lesson-progress-shine"></span>
+          </div>
+        </div>
+      </div>
+      <div class="lesson-hearts" id="lesson-hearts" title="溫柔愛心提示">❤️ <b>5</b></div>
+    </div>
 
-  <script type="module" src="js/app.js"></script>
+    <div class="lesson-body">
+      <div class="lesson-stage" id="lesson-stage"></div>
+    </div>
+
+    <div class="lesson-footer" id="lesson-footer">
+      <div class="lesson-footer-inner" id="lesson-footer-inner"></div>
+    </div>
+  </div>
+
+  <!-- Unit Guidebook Popover Modal -->
+  <div class="sheet-overlay" id="guide-modal" aria-hidden="true">
+    <div class="sheet-card" role="dialog" aria-modal="true">
+      <div class="sheet-head">
+        <h2 id="guide-title">單元重點小抄</h2>
+        <button type="button" class="sheet-close" id="guide-close" aria-label="關閉">✕</button>
+      </div>
+      <div class="sheet-body" id="guide-body"></div>
+    </div>
+  </div>
+
+  <!-- Quick Kana Practice & Trace Drawer -->
+  <div class="sheet-overlay" id="kana-drawer" aria-hidden="true">
+    <div class="sheet-card kana-sheet" role="dialog" aria-modal="true">
+      <div class="sheet-head">
+        <h2 id="kana-drawer-title">假名練習</h2>
+        <button type="button" class="sheet-close" id="kana-drawer-close" aria-label="關閉">✕</button>
+      </div>
+      <div class="sheet-body" id="kana-drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- Gentle Floating Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
 </body>
 </html>

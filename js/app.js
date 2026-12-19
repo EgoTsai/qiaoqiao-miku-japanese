@@ -1,1243 +1,1642 @@
 /**
- * 喬喬的初音日文音樂學園 — 核心互動學習引擎
- * 完整支援：localStorage 永久進度、每日打卡、50 音描紅手寫板、4 軌節奏聽音挑戰、
- * SRS 單字閃卡、文法樂高積木、逐詞歌詞拆解＆盲聽練耳、成就系統與 JSON 備份。
+ * 喬喬的初音日文音樂學園 v2 — 多鄰國風格「單一路線・專注闖關」互動主程式
  */
-import { KANA_ROWS, BASIC_KANA, DAKUTEN_KANA, YOON_KANA } from "./data_kana.js";
-import {
-  ROADMAP_STAGES,
-  VOCAB_CATEGORIES,
-  VOCAB_LIST,
-  GRAMMAR_UNITS,
-  PRACTICE_SONGS,
-  CLASSIC_SONG_DECODERS,
-  ACHIEVEMENTS,
-  TITLES_BY_LEVEL
-} from "./data_curriculum.js";
-import { speakJapanese, getVoiceStatus, playNoteSound } from "./audio.js";
+import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js";
+import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js";
+import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js";
+import { speakJapanese, playNoteSound, getVoiceStatus } from "./audio.js";
 
-const STORAGE_KEY = "qiaoqiao_miku_jp_v1";
+const STORAGE_V2 = "qiaoqiao_miku_jp_v2";
+const STORAGE_V1 = "qiaoqiao_miku_jp_v1";
+
+const kanaMap = Object.fromEntries(BASIC_KANA.map((k) => [k.h, k]));
+const vocabById = Object.fromEntries(VOCAB_LIST.map((v) => [v.id, v]));
 
 function todayStr() {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function yesterdayStr() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 function defaultState() {
-  const today = todayStr();
   return {
     exp: 0,
     notes: 0,
-    streak: 1,
-    lastStudyDate: today,
-    theme: "teal",
-    speedMode: "normal", // "normal" (0.92) | "slow" (0.68)
-    kanaMastered: {},    // { "あ": true }
-    vocabMastered: {},   // { "m01": true }
-    grammarSolved: {},   // { "u1_0": true }
-    weakPool: [],        // [{ type: "kana"|"vocab", key, jp, kana, r, zh }]
-    unlockedAch: {},
+    streak: 0,
+    lastActiveDate: "",
+    todayDate: todayStr(),
+    todayLessons: 0,
+    theme: "miku",
+    slowMode: false,
+    unlockAll: false,
+    completedLessons: {},
+    kanaMastered: {},
+    vocabMastered: {},
+    grammarSolved: {},
     writeCount: 0,
     bestCombo: 0,
     fullCombos: 0,
-    lyricClicks: 0,
-    daily: {
-      date: today,
-      kanaDone: 0,
-      arcadeDone: 0,
-      vocabOrLyricDone: 0,
-      claimed: {}
-    }
+    lyricClicks: 0
   };
 }
 
-let state = loadState();
-
 function loadState() {
+  const base = defaultState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return defaultState();
-    const parsed = JSON.parse(raw);
-    const merged = { ...defaultState(), ...parsed };
-    const today = todayStr();
-    if (!merged.daily || merged.daily.date !== today) {
-      // 檢查連續打卡天數
-      if (merged.lastStudyDate && merged.lastStudyDate !== today) {
-        const diffDays = Math.round((new Date(today) - new Date(merged.lastStudyDate)) / 86400000);
-        merged.streak = diffDays === 1 ? (merged.streak || 1) + 1 : 1;
+    const rawV2 = localStorage.getItem(STORAGE_V2);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
+      const merged = { ...base, ...parsed };
+      if (merged.todayDate !== todayStr()) {
+        merged.todayDate = todayStr();
+        merged.todayLessons = 0;
       }
-      merged.lastStudyDate = today;
-      merged.daily = { date: today, kanaDone: 0, arcadeDone: 0, vocabOrLyricDone: 0, claimed: {} };
+      return merged;
     }
-    return merged;
+    // 無縫繼承 v1 舊版進度
+    const rawV1 = localStorage.getItem(STORAGE_V1);
+    if (rawV1) {
+      const old = JSON.parse(rawV1);
+      return {
+        ...base,
+        exp: old.exp || 0,
+        notes: old.notes || 0,
+        streak: old.streak || 0,
+        lastActiveDate: old.lastActiveDate || "",
+        kanaMastered: old.kanaMastered || {},
+        vocabMastered: old.vocabMastered || {},
+        grammarSolved: old.grammarSolved || {},
+        writeCount: old.writeCount || 0,
+        bestCombo: old.bestCombo || 0,
+        fullCombos: old.fullCombos || 0,
+        lyricClicks: old.lyricClicks || 0
+      };
+    }
   } catch {
-    return defaultState();
+    // ignore storage errors
   }
+  return base;
 }
+
+let state = loadState();
+let currentView = "path";
+let kanaScriptTab = "hira";
+let session = null;
+let toastTimer = null;
 
 function saveState() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {}
-}
-
-function getLevelInfo(exp) {
-  let lv = 1;
-  let remain = exp;
-  let need = 100;
-  while (remain >= need && lv < 60) {
-    remain -= need;
-    lv += 1;
-    need = 100 + (lv - 1) * 25;
+    localStorage.setItem(STORAGE_V2, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
   }
-  return { lv, cur: remain, need, pct: Math.min(100, Math.round((remain / need) * 100)) };
-}
-
-function getTitleForLevel(lv) {
-  let out = TITLES_BY_LEVEL[0].title;
-  for (const t of TITLES_BY_LEVEL) {
-    if (lv >= t.minLv) out = t.title;
-  }
-  return out;
 }
 
 function getSpeakRate(forceSlow = false) {
-  if (forceSlow) return 0.65;
-  return state.speedMode === "slow" ? 0.68 : 0.92;
+  if (forceSlow) return 0.64;
+  return state.slowMode ? 0.68 : 0.92;
 }
 
-let toastTimer = null;
+function sayJp(text, forceSlow = false) {
+  if (!text) return;
+  speakJapanese(text, { rate: getSpeakRate(forceSlow), pitch: 1.08 });
+}
+
 function showToast(msg) {
   const el = document.getElementById("toast");
   if (!el) return;
   el.textContent = msg;
-  el.classList.add("show");
+  el.classList.add("is-show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  toastTimer = setTimeout(() => el.classList.remove("is-show"), 2600);
 }
 
-function setMascotSpeech(text) {
-  const el = document.getElementById("mascot-speech");
-  if (el) el.textContent = `「${text}」`;
-}
-
-function addRewards(expGain, notesGain = 0, reason = "") {
-  const prevLv = getLevelInfo(state.exp).lv;
-  state.exp += expGain;
-  state.notes += notesGain;
-  const nextLv = getLevelInfo(state.exp).lv;
-  checkAchievements();
-  saveState();
-  renderHUD();
-  if (nextLv > prevLv) {
-    playNoteSound("levelup");
-    showToast(`🎉 升級啦！Lv.${nextLv} ${getTitleForLevel(nextLv)}！`);
-    setMascotSpeech(`太棒了喬喬！升到 Lv.${nextLv} 了！離聽懂初音唱歌又更進一步囉♪`);
-  } else if (reason) {
-    showToast(`${reason} (+${expGain} EXP${notesGain ? ` / +${notesGain} 🎵` : ""})`);
+function getLevelInfo() {
+  const lv = Math.max(1, Math.floor(state.exp / 90) + 1);
+  let title = TITLES_BY_LEVEL[0].title;
+  for (const t of TITLES_BY_LEVEL) {
+    if (lv >= t.minLv) title = t.title;
   }
+  return { lv, title };
 }
 
-function bumpDaily(field, amount = 1) {
-  state.daily[field] = (state.daily[field] || 0) + amount;
-  const targets = [
-    { key: "q_kana", field: "kanaDone", goal: 5, exp: 40, notes: 10, label: "今日 50 音任務完成！" },
-    { key: "q_arc", field: "arcadeDone", goal: 1, exp: 50, notes: 15, label: "今日節奏聽音任務完成！" },
-    { key: "q_voc", field: "vocabOrLyricDone", goal: 5, exp: 45, notes: 10, label: "今日單字／歌詞任務完成！" }
+function getNextLesson() {
+  const all = getAllLessonsFlat();
+  return all.find((l) => !state.completedLessons[l.id]) || all[all.length - 1];
+}
+
+function isLessonUnlocked(lessonId) {
+  if (state.unlockAll) return true;
+  if (state.completedLessons[lessonId]) return true;
+  const all = getAllLessonsFlat();
+  const idx = all.findIndex((l) => l.id === lessonId);
+  if (idx <= 0) return true;
+  return Boolean(state.completedLessons[all[idx - 1].id]);
+}
+
+function applyTheme() {
+  document.documentElement.setAttribute("data-theme", state.theme || "miku");
+}
+
+function syncChromeUI() {
+  applyTheme();
+  const allLessons = getAllLessonsFlat();
+  const clearedCount = allLessons.filter((l) => state.completedLessons[l.id]).length;
+  const totalCount = allLessons.length;
+  const { lv, title } = getLevelInfo();
+
+  const ids = [
+    ["m-streak", state.streak],
+    ["m-notes", state.notes],
+    ["m-exp", state.exp],
+    ["d-streak", state.streak],
+    ["d-notes", state.notes],
+    ["d-exp", state.exp]
   ];
-  for (const t of targets) {
-    if (state.daily[t.field] >= t.goal && !state.daily.claimed[t.key]) {
-      state.daily.claimed[t.key] = true;
-      addRewards(t.exp, t.notes, `🌟 ${t.label}`);
+  for (const [id, val] of ids) {
+    const node = document.getElementById(id);
+    if (node) node.textContent = String(val);
+  }
+
+  for (const btnId of ["m-speed-btn", "d-speed-btn"]) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.textContent = state.slowMode ? "🐢 慢速" : "🔊 正常";
+      btn.classList.toggle("is-slow", state.slowMode);
     }
   }
-  saveState();
-  renderDailyQuests();
-}
 
-function checkAchievements() {
-  let newlyUnlocked = 0;
-  for (const a of ACHIEVEMENTS) {
-    if (!state.unlockedAch[a.id] && a.check(state)) {
-      state.unlockedAch[a.id] = Date.now();
-      newlyUnlocked += 1;
-      showToast(`🏆 解鎖成就：${a.icon} ${a.title}！`);
+  const goalTarget = 2;
+  const todayDone = Math.min(state.todayLessons || 0, 99);
+  const goalPct = Math.min(100, Math.round((todayDone / goalTarget) * 100));
+  const goalLabel = document.getElementById("daily-goal-label");
+  const goalFill = document.getElementById("daily-goal-fill");
+  const goalHint = document.getElementById("daily-goal-hint");
+  if (goalLabel) goalLabel.textContent = `${todayDone} / ${goalTarget} 關`;
+  if (goalFill) goalFill.style.width = `${goalPct}%`;
+  if (goalHint) {
+    goalHint.textContent =
+      todayDone >= goalTarget
+        ? "🎉 今日節奏目標達成！想再多唱一關也完全沒問題！"
+        : todayDone >= 1
+          ? "🔥 今天已點燃連勝火焰！再過 1 關就拿滿今日滿分！"
+          : "只要完成 1 關（約 3 分鐘），就能延續連勝火焰 🔥！";
+  }
+
+  const totalLabel = document.getElementById("total-lessons-label");
+  const totalFill = document.getElementById("total-lessons-fill");
+  if (totalLabel) totalLabel.textContent = `${clearedCount} / ${totalCount} 關`;
+  if (totalFill) totalFill.style.width = `${Math.round((clearedCount / totalCount) * 100)}%`;
+
+  const lvEl = document.getElementById("rail-level-text");
+  const titleEl = document.getElementById("rail-title-text");
+  if (lvEl) lvEl.textContent = `Lv.${lv}`;
+  if (titleEl) titleEl.textContent = title;
+
+  const nextL = getNextLesson();
+  const quickBtn = document.getElementById("quick-continue-btn");
+  if (quickBtn && nextL) {
+    quickBtn.textContent = clearedCount === 0 ? "▶ 開始第 1 關！" : `▶ 繼續：${shortLessonName(nextL.title)}`;
+    quickBtn.onclick = () => startLesson(nextL.id);
+  }
+
+  const coachEl = document.getElementById("coach-message");
+  if (coachEl) {
+    if (clearedCount === 0) {
+      coachEl.textContent = "嗨喬喬！不用選菜單，直接點亮發光的第 1 顆音符按鈕，我們從「あ い う え お」出發 🎵";
+    } else if (clearedCount < 13) {
+      coachEl.textContent = `太棒了已經過了 ${clearedCount} 關！每天順著路線點一關，50 音很快就會變成反射動作 💚`;
+    } else if (clearedCount < 25) {
+      coachEl.textContent = "你已經進入初音歌詞與世界計畫單字區囉！開始聽聽看遊戲裡熟悉的單字吧 🎮";
+    } else {
+      coachEl.textContent = "超強！你已經站上副歌聽譯舞台了，聽懂初音歌詞的夢想就在眼前 🌟";
     }
   }
-  if (newlyUnlocked > 0) renderAchievements();
-}
 
-function addWeakItem(item) {
-  if (!item || !item.key) return;
-  if (!state.weakPool.some((w) => w.key === item.key)) {
-    state.weakPool.unshift(item);
-    state.weakPool = state.weakPool.slice(0, 30);
-    saveState();
-    renderWeakBox();
+  const voiceText = document.getElementById("voice-status-text");
+  if (voiceText) {
+    const vs = getVoiceStatus();
+    voiceText.textContent = vs.ok ? "日語發音就緒" : "音效模式";
   }
 }
 
-function removeWeakItem(key) {
-  const before = state.weakPool.length;
-  state.weakPool = state.weakPool.filter((w) => w.key !== key);
-  if (state.weakPool.length !== before) {
-    saveState();
-    renderWeakBox();
-  }
+function shortLessonName(fullTitle) {
+  return String(fullTitle || "").replace(/（[^）]*）/g, "").replace(/\([^)]*\)/g, "").trim();
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /* ==========================================================================
-   HUD & 主題／分頁切換
+   View Switching
    ========================================================================== */
-function computeGoalProgress() {
-  const kRatio = Math.min(1, Object.keys(state.kanaMastered).length / 46);
-  const vRatio = Math.min(1, Object.keys(state.vocabMastered).length / VOCAB_LIST.length);
-  const totalG = GRAMMAR_UNITS.reduce((acc, u) => acc + u.quizzes.length, 0);
-  const gRatio = Math.min(1, Object.keys(state.grammarSolved).length / totalG);
-  const lRatio = Math.min(1, (state.lyricClicks || 0) / 30);
-  return Math.round((kRatio * 0.35 + vRatio * 0.30 + gRatio * 0.25 + lRatio * 0.10) * 100);
-}
-
-function renderHUD() {
-  const info = getLevelInfo(state.exp);
-  document.getElementById("hud-lv").textContent = `Lv.${info.lv}`;
-  document.getElementById("hud-title").textContent = getTitleForLevel(info.lv);
-  document.getElementById("hud-streak").textContent = String(state.streak || 1);
-  document.getElementById("hud-notes").textContent = String(state.notes || 0);
-  document.getElementById("hud-goal-pct").textContent = `${computeGoalProgress()}%`;
-  document.getElementById("hud-exp-text").textContent = `${info.cur} / ${info.need} EXP`;
-  document.getElementById("hud-exp-fill").style.width = `${info.pct}%`;
-
-  const themeLabels = { teal: "蔥綠", sakura: "櫻花粉", night: "星夜" };
-  document.documentElement.setAttribute("data-theme", state.theme || "teal");
-  document.getElementById("btn-theme").textContent = `🎨 主題：${themeLabels[state.theme] || "蔥綠"}`;
-  document.getElementById("btn-speed").textContent =
-    state.speedMode === "slow" ? "🐢 語速：慢速 (0.7x)" : "🔊 語速：正常";
-}
-
-function switchTab(tabName) {
-  document.querySelectorAll(".nav-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
-  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tabName}`));
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-/* ==========================================================================
-   TAB 1: 今日任務 & 3年星圖 & 弱點箱
-   ========================================================================== */
-function renderDailyQuests() {
-  document.getElementById("daily-date-tag").textContent = state.daily.date;
-  const list = [
-    { title: "🔤 練習或點讀 5 個 50 音", cur: Math.min(5, state.daily.kanaDone || 0), goal: 5, reward: "+40 EXP / 10🎵", tab: "kana" },
-    { title: "🎹 完成 1 局節奏聽音挑戰", cur: Math.min(1, state.daily.arcadeDone || 0), goal: 1, reward: "+50 EXP / 15🎵", tab: "arcade" },
-    { title: "📚 學習 5 個歌詞單字或歌詞點擊", cur: Math.min(5, state.daily.vocabOrLyricDone || 0), goal: 5, reward: "+45 EXP / 10🎵", tab: "vocab" }
-  ];
-  const host = document.getElementById("daily-quests-list");
-  host.innerHTML = list
-    .map((q) => {
-      const done = q.cur >= q.goal;
-      const pct = Math.round((q.cur / q.goal) * 100);
-      return `
-        <div class="quest-row ${done ? "done" : ""}">
-          <div class="quest-left">
-            <div class="quest-title">${done ? "✅ " : ""}${q.title}（${q.cur}/${q.goal}）</div>
-            <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
-          </div>
-          <div style="text-align:right;">
-            <div class="quest-reward">${done ? "已領獎 🎉" : q.reward}</div>
-            ${!done ? `<button class="btn ghost xs" style="margin-top:4px;" data-goto="${q.tab}">去完成 →</button>` : ""}
-          </div>
-        </div>`;
-    })
-    .join("");
-  host.querySelectorAll("[data-goto]").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.goto));
+function switchView(viewName) {
+  currentView = viewName;
+  document.querySelectorAll(".view-pane").forEach((el) => {
+    el.classList.toggle("is-active", el.id === `view-${viewName}`);
   });
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.view === viewName);
+  });
+  if (viewName === "path") renderPath();
+  if (viewName === "kana") renderKanaTab();
+  if (viewName === "profile") renderProfile();
 }
 
-function renderWeakBox() {
-  const cnt = state.weakPool.length;
-  document.getElementById("weak-count").textContent = String(cnt);
-  const btn = document.getElementById("btn-drill-weak");
-  const desc = document.getElementById("weak-desc");
-  if (cnt > 0) {
-    const preview = state.weakPool.slice(0, 6).map((w) => w.jp).join("、");
-    desc.textContent = `待加強項目：${preview}${cnt > 6 ? "…" : ""}。點下方按鈕馬上開始特訓！`;
-    btn.classList.remove("hidden");
-  } else {
-    desc.textContent = "目前沒有錯題！在節奏遊戲答錯的假名或單字會自動收錄在這裡喔。";
-    btn.classList.add("hidden");
-  }
-}
+/* ==========================================================================
+   View 1: Winding Single-Direction Duolingo Learning Path
+   ========================================================================== */
+const NODE_OFFSETS = [0, -64, -88, -28, 56];
+const UNIT_COMPANIONS = [
+  { type: "mascot", caption: "每天 3 分鐘！", side: "right" },
+  { type: "emoji", icon: "🌸", caption: "平假名加速中", side: "left" },
+  { type: "emoji", icon: "👑", caption: "50 音制霸關", side: "right" },
+  { type: "emoji", icon: "🎮", caption: "世界計畫單字", side: "left" },
+  { type: "emoji", icon: "💖", caption: "初音高頻歌詞", side: "right" },
+  { type: "mascot", caption: "唱出第一首歌！", side: "left" },
+  { type: "emoji", icon: "🔑", caption: "歌詞口語密碼", side: "right" },
+  { type: "emoji", icon: "🎤", caption: "畢業盲聽舞台", side: "left" }
+];
 
-function renderRoadmap() {
-  const host = document.getElementById("roadmap-container");
-  host.innerHTML = ROADMAP_STAGES.map(
-    (s) => `
-      <div class="stage-card">
-        <div class="stage-top">
-          <span class="stage-phase">${s.phase}</span>
-          <span class="stage-year">${s.year}</span>
+function renderPath() {
+  const allLessons = getAllLessonsFlat();
+  const nextL = getNextLesson();
+  const clearedCount = allLessons.filter((l) => state.completedLessons[l.id]).length;
+
+  // 頂部精簡一句導引條（手機版也能一鍵開始）
+  const strip = document.getElementById("path-hero-strip");
+  if (strip && nextL) {
+    strip.innerHTML = `
+      <div class="hero-strip-left">
+        <img src="./assets/mascot.jpg" alt="初音小老師" class="hero-strip-avatar" />
+        <div>
+          <div class="hero-strip-title">${clearedCount === 0 ? "歡迎來到初音日文學園！" : `已完成 ${clearedCount} / ${allLessons.length} 關`}</div>
+          <div class="hero-strip-sub">下一步：${escapeHtml(shortLessonName(nextL.title))}</div>
         </div>
-        <h3>${s.title}</h3>
-        <div class="stage-target">🎯 ${s.target}</div>
-        <ul class="stage-list">
-          ${s.milestones.map((m) => `<li>${m}</li>`).join("")}
-        </ul>
-        <button class="btn primary sm" data-goto="${s.actionTab}">${s.actionLabel} →</button>
-      </div>`
-  ).join("");
-  host.querySelectorAll("[data-goto]").forEach((b) => {
-    b.addEventListener("click", () => switchTab(b.dataset.goto));
-  });
-}
+      </div>
+      <button type="button" class="btn-3d btn-primary btn-sm" id="hero-go-btn">▶ 開始</button>
+    `;
+    document.getElementById("hero-go-btn")?.addEventListener("click", () => startLesson(nextL.id));
+  }
 
-/* ==========================================================================
-   TAB 2: 50 音互動道館（含手寫描紅 Canvas）
-   ========================================================================== */
-let kanaMode = "hira"; // hira | kata | dakuten | yoon
-let kanaRowFilter = "all";
-let selectedKana = BASIC_KANA[0];
+  const container = document.getElementById("path-units-container");
+  if (!container) return;
 
-function renderKanaSection() {
-  const rowFilterHost = document.getElementById("kana-row-filter");
-  const tipEl = document.getElementById("kana-row-tip");
-  const grid = document.getElementById("kana-grid");
+  container.innerHTML = PATH_UNITS.map((unit, uIdx) => {
+    const comp = UNIT_COMPANIONS[uIdx] || UNIT_COMPANIONS[0];
+    const compHtml = `
+      <div class="path-side-companion ${comp.side === "left" ? "is-left" : ""}" aria-hidden="true">
+        ${
+          comp.type === "mascot"
+            ? `<img src="./assets/mascot.jpg" alt="" class="companion-mascot-img" />`
+            : `<div class="companion-sticker">${comp.icon}</div>`
+        }
+        <span class="companion-caption">${escapeHtml(comp.caption)}</span>
+      </div>
+    `;
 
-  if (kanaMode === "hira" || kanaMode === "kata") {
-    rowFilterHost.classList.remove("hidden");
-    rowFilterHost.innerHTML = [
-      { id: "all", label: "全部 46 音" },
-      ...KANA_ROWS
-    ]
-      .map(
-        (r) =>
-          `<button class="seg-btn ${kanaRowFilter === r.id ? "active" : ""}" data-krow="${r.id}">${r.label}</button>`
-      )
-      .join("");
-    rowFilterHost.querySelectorAll("[data-krow]").forEach((b) => {
-      b.addEventListener("click", () => {
-        kanaRowFilter = b.dataset.krow;
-        renderKanaSection();
-      });
-    });
+    const nodesHtml = unit.lessons
+      .map((lesson, idx) => {
+        const done = Boolean(state.completedLessons[lesson.id]);
+        const isCurrent = nextL && nextL.id === lesson.id && !done;
+        const unlocked = isLessonUnlocked(lesson.id);
+        const offset = NODE_OFFSETS[idx % NODE_OFFSETS.length];
+        const stateCls = done ? "is-done" : isCurrent ? "is-current" : unlocked ? "is-unlocked" : "is-locked";
+        const shortLabel = shortLessonName(lesson.title);
 
-    const activeRowMeta = KANA_ROWS.find((r) => r.id === kanaRowFilter);
-    tipEl.textContent = activeRowMeta
-      ? `💡 ${activeRowMeta.label}：${activeRowMeta.tip}`
-      : `💡 點任意假名就會立刻發音，並在右邊打開「聯想記憶口訣＋描紅手寫板」！（已掌握 ${Object.keys(state.kanaMastered).length}/46 音）`;
-
-    const items = kanaRowFilter === "all" ? BASIC_KANA : BASIC_KANA.filter((k) => k.row === kanaRowFilter);
-    grid.style.gridTemplateColumns = "repeat(5, 1fr)";
-    grid.innerHTML = items
-      .map((item) => {
-        const mainChar = kanaMode === "hira" ? item.h : item.k;
-        const pairChar = kanaMode === "hira" ? item.k : item.h;
-        const mastered = Boolean(state.kanaMastered[item.h]);
-        const isSel = selectedKana && selectedKana.h === item.h;
         return `
-          <button class="kana-tile ${mastered ? "mastered" : ""} ${isSel ? "selected" : ""}" data-h="${item.h}">
-            ${mastered ? `<span class="k-star">⭐</span>` : ""}
-            <span class="k-pair">${pairChar}</span>
-            <span class="k-char">${mainChar}</span>
-            <span class="k-rom">${item.r}</span>
-          </button>`;
+          <div class="path-node-wrap ${stateCls}" data-lesson-id="${lesson.id}" style="--offset-x: ${offset}px; --unit-color: ${unit.color}; --unit-dark: ${unit.colorDark};">
+            ${isCurrent ? `<div class="start-callout">開始！</div>` : ""}
+            <div class="node-ring">
+              <button type="button" class="node-btn" data-open-lesson="${lesson.id}" aria-label="${escapeHtml(lesson.title)}">
+                <span class="node-icon">${lesson.icon}</span>
+                ${done ? `<span class="node-star-badge" aria-label="已通關">⭐</span>` : ""}
+              </button>
+            </div>
+            <div class="node-label">${escapeHtml(shortLabel)}</div>
+          </div>
+        `;
       })
       .join("");
 
-    grid.querySelectorAll(".kana-tile").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const found = BASIC_KANA.find((k) => k.h === btn.dataset.h);
-        if (!found) return;
-        selectedKana = found;
-        speakJapanese(found.h, { rate: getSpeakRate() });
-        bumpDaily("kanaDone", 1);
-        renderKanaSection();
-      });
-    });
-    renderKanaDetail(selectedKana);
-  } else if (kanaMode === "dakuten") {
-    rowFilterHost.classList.add("hidden");
-    tipEl.textContent = "💡 濁音就是在「か/さ/た/は行」右上加兩點「゛」，半濁音就是在「は行」右上加圓圈「゜」！點字聽發音：";
-    grid.style.gridTemplateColumns = "1fr";
-    grid.innerHTML = DAKUTEN_KANA.map(
-      (grp) => `
-        <div style="margin-bottom: 10px;">
-          <div style="font-size:13px;font-weight:900;color:var(--primary-dark);margin-bottom:6px;">${grp.group}</div>
-          <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;">
-            ${grp.items
-              .map(
-                (it) => `
-              <button class="kana-tile" data-speak="${it.h}" data-word="${it.word}" data-zh="${it.wordZh}" data-r="${it.r}" data-k="${it.k}">
-                <span class="k-pair">${it.k}</span>
-                <span class="k-char">${it.h}</span>
-                <span class="k-rom">${it.r}</span>
-              </button>`
-              )
-              .join("")}
+    return `
+      <section class="unit-section" style="--unit-color: ${unit.color}; --unit-dark: ${unit.colorDark};">
+        <div class="unit-banner">
+          <div class="unit-banner-info">
+            <div class="unit-pills">
+              <span class="unit-num-pill">UNIT ${unit.num}</span>
+              <span class="unit-year-pill">${escapeHtml(unit.yearTag)}</span>
+            </div>
+            <h2 class="unit-title">${escapeHtml(unit.title)}</h2>
+            <p class="unit-sub">${escapeHtml(unit.subtitle)}</p>
           </div>
-        </div>`
-    ).join("");
-    grid.querySelectorAll(".kana-tile").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const h = btn.dataset.speak;
-        speakJapanese(h, { rate: getSpeakRate() });
-        bumpDaily("kanaDone", 1);
-        renderKanaDetail({
-          h,
-          k: btn.dataset.k,
-          r: btn.dataset.r,
-          mnemonic: "記住右上角的「゛」或「゜」符號，就能讓清音變身成有力量的濁音／半濁音！",
-          word: btn.dataset.word,
-          wordZh: btn.dataset.zh,
-          kWord: btn.dataset.word,
-          kWordZh: btn.dataset.zh
-        });
-      });
-    });
-  } else {
-    rowFilterHost.classList.add("hidden");
-    tipEl.textContent = "💡 拗音＝前面的字＋縮小的「ゃ/ゅ/ょ」合起來唸成「1 拍」！例如 きょく（曲）、いっしょに（一起）！";
-    grid.style.gridTemplateColumns = "repeat(3, 1fr)";
-    grid.innerHTML = YOON_KANA.map(
-      (it) => `
-        <button class="kana-tile" data-speak="${it.h}" data-word="${it.word}" data-zh="${it.wordZh}" data-r="${it.r}" data-k="${it.k}">
-          <span class="k-pair">${it.k}</span>
-          <span class="k-char" style="font-size:23px;">${it.h}</span>
-          <span class="k-rom">${it.r}</span>
-        </button>`
-    ).join("");
-    grid.querySelectorAll(".kana-tile").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const h = btn.dataset.speak;
-        speakJapanese(h, { rate: getSpeakRate() });
-        bumpDaily("kanaDone", 1);
-        renderKanaDetail({
-          h,
-          k: btn.dataset.k,
-          r: btn.dataset.r,
-          mnemonic: "大字＋小字快速連成 1 拍唸出來，像唱歌一樣順口！",
-          word: btn.dataset.word,
-          wordZh: btn.dataset.zh,
-          kWord: btn.dataset.word,
-          kWordZh: btn.dataset.zh
-        });
-      });
-    });
-  }
-}
+          <button type="button" class="unit-guide-btn" data-guide-unit="${unit.id}">📖 重點</button>
+        </div>
+        <div class="unit-nodes-stage">
+          ${compHtml}
+          ${nodesHtml}
+        </div>
+      </section>
+    `;
+  }).join("");
 
-function renderKanaDetail(item) {
-  const host = document.getElementById("kana-detail-card");
-  if (!item) return;
-  const guideChar = kanaMode === "kata" ? item.k : item.h;
-  const isBasic = BASIC_KANA.some((k) => k.h === item.h);
-  const mastered = Boolean(state.kanaMastered[item.h]);
-
-  host.innerHTML = `
-    <div class="kd-hero">
-      <div class="kd-big-wrap">
-        <span class="kd-big">${guideChar}</span>
-        <span class="kd-sub">${kanaMode === "kata" ? item.h : item.k}</span>
-        <span class="kd-rom">[${item.r}]</span>
-      </div>
-      <div style="display:flex;gap:6px;">
-        <button class="btn ghost sm" id="kd-slow">🐢 慢唸</button>
-        <button class="btn primary sm" id="kd-play">🔊 發音</button>
-      </div>
-    </div>
-
-    <div class="kd-box">
-      <b>💡 超好記口訣：</b>${item.mnemonic}
-      <button class="kd-word-btn" id="kd-word-1">
-        <span>🎵 歌詞例詞：<b>${item.word}</b>（${item.wordZh}）</span><span>🔊</span>
-      </button>
-      ${
-        item.kWord && item.kWord !== item.word
-          ? `<button class="kd-word-btn" id="kd-word-2">
-              <span>🎮 遊戲例詞：<b>${item.kWord}</b>（${item.kWordZh}）</span><span>🔊</span>
-             </button>`
-          : ""
+  // 綁定關卡按鈕
+  container.querySelectorAll("[data-open-lesson]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.openLesson;
+      if (!isLessonUnlocked(id)) {
+        playNoteSound("miss");
+        showToast("🔒 先完成上一關就能解鎖這關喔！（或在「我的檔案」開啟自由探索）");
+        return;
       }
-    </div>
-
-    <div style="text-align:center;font-size:13px;font-weight:900;color:var(--primary-dark);">
-      ✍️ 跟著淡綠色字範描寫練習（滑鼠／平板手指都行！）
-    </div>
-    <div class="canvas-wrap">
-      <div class="canvas-guide">${guideChar}</div>
-      <canvas id="kana-canvas" width="220" height="220"></canvas>
-    </div>
-    <div class="canvas-actions">
-      <button class="btn ghost sm" id="btn-clear-canvas">🧽 重寫</button>
-      <button class="btn accent sm" id="btn-finish-write">✨ 寫完打卡 (+10 EXP)</button>
-      ${
-        isBasic
-          ? `<button class="btn ${mastered ? "ghost" : "success"} sm" id="btn-toggle-master">
-              ${mastered ? "⭐ 已掌握" : "✅ 我學會了 (+15 EXP)"}
-             </button>`
-          : ""
-      }
-    </div>
-  `;
-
-  document.getElementById("kd-play").addEventListener("click", () => speakJapanese(item.h, { rate: 0.9 }));
-  document.getElementById("kd-slow").addEventListener("click", () => speakJapanese(item.h, { rate: 0.62 }));
-  document.getElementById("kd-word-1").addEventListener("click", () => speakJapanese(item.word, { rate: getSpeakRate() }));
-  document.getElementById("kd-word-2")?.addEventListener("click", () => speakJapanese(item.kWord, { rate: getSpeakRate() }));
-
-  // 初始化描紅手寫板 Canvas
-  const canvas = document.getElementById("kana-canvas");
-  const ctx = canvas.getContext("2d");
-  ctx.lineWidth = 10;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.strokeStyle = "#0F766E";
-  let drawing = false;
-  let hasInk = false;
-
-  const getPos = (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: clientX - rect.left, y: clientY - rect.top };
-  };
-  const start = (e) => {
-    e.preventDefault();
-    drawing = true;
-    hasInk = true;
-    const p = getPos(e);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-  };
-  const move = (e) => {
-    if (!drawing) return;
-    e.preventDefault();
-    const p = getPos(e);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-  };
-  const end = () => {
-    drawing = false;
-  };
-  canvas.addEventListener("pointerdown", start);
-  canvas.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", end);
-
-  document.getElementById("btn-clear-canvas").addEventListener("click", () => {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    hasInk = false;
-  });
-
-  document.getElementById("btn-finish-write").addEventListener("click", () => {
-    if (!hasInk) {
-      showToast("✏️ 先在格子裡描寫一次再打卡喔！");
-      return;
-    }
-    state.writeCount = (state.writeCount || 0) + 1;
-    playNoteSound("perfect", state.writeCount);
-    speakJapanese(item.h, { rate: getSpeakRate() });
-    addRewards(10, 3, `✍️ 描寫「${guideChar}」完成！`);
-    bumpDaily("kanaDone", 1);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    hasInk = false;
-  });
-
-  document.getElementById("btn-toggle-master")?.addEventListener("click", () => {
-    if (state.kanaMastered[item.h]) {
-      delete state.kanaMastered[item.h];
-      saveState();
-      renderHUD();
-      renderKanaSection();
-    } else {
-      state.kanaMastered[item.h] = true;
-      playNoteSound("perfect", 6);
-      addRewards(15, 5, `⭐ 已掌握「${item.h} / ${item.k} (${item.r})」！`);
-      bumpDaily("kanaDone", 1);
-      renderKanaSection();
-    }
-  });
-}
-
-/* ==========================================================================
-   TAB 3: 4 軌節奏聽音挑戰 (MIKU Arcade)
-   ========================================================================== */
-let arcadeMode = "hira_easy";
-let arcadeState = {
-  running: false,
-  questions: [],
-  idx: 0,
-  combo: 0,
-  maxCombo: 0,
-  score: 0,
-  correct: 0,
-  locked: false
-};
-
-function shuffle(arr) {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function buildArcadePool(mode) {
-  if (mode === "weak") {
-    if (state.weakPool.length >= 4) return state.weakPool;
-    return [...state.weakPool, ...BASIC_KANA.slice(0, 15).map((k) => ({ type: "kana", key: `h_${k.h}`, jp: k.h, kana: k.h, r: k.r, zh: `${k.word} (${k.wordZh})` }))];
-  }
-  if (mode === "hira_easy") {
-    return BASIC_KANA.slice(0, 25).map((k) => ({ type: "kana", key: `h_${k.h}`, jp: k.h, kana: k.h, r: k.r, zh: k.r }));
-  }
-  if (mode === "hira_all") {
-    return BASIC_KANA.map((k) => ({ type: "kana", key: `h_${k.h}`, jp: k.h, kana: k.h, r: k.r, zh: k.r }));
-  }
-  if (mode === "kata_all") {
-    return BASIC_KANA.map((k) => ({ type: "kana", key: `k_${k.k}`, jp: k.k, kana: k.h, r: k.r, zh: k.r }));
-  }
-  if (mode === "vocab_listen" || mode === "vocab_blind") {
-    return VOCAB_LIST.map((v) => ({ type: "vocab", key: `v_${v.id}`, jp: v.jp, kana: v.kana, r: v.r, zh: v.zh }));
-  }
-  return BASIC_KANA.slice(0, 20).map((k) => ({ type: "kana", key: `h_${k.h}`, jp: k.h, kana: k.h, r: k.r, zh: k.r }));
-}
-
-function startArcadeGame() {
-  const pool = buildArcadePool(arcadeMode);
-  const picked = shuffle(pool).slice(0, 10);
-  const questions = picked.map((ans) => {
-    const distractors = shuffle(pool.filter((p) => p.key !== ans.key)).slice(0, 3);
-    const options = shuffle([ans, ...distractors]);
-    return { ans, options };
-  });
-
-  arcadeState = {
-    running: true,
-    questions,
-    idx: 0,
-    combo: 0,
-    maxCombo: 0,
-    score: 0,
-    correct: 0,
-    locked: false
-  };
-  document.getElementById("arcade-result").classList.add("hidden");
-  renderArcadeQuestion();
-}
-
-function renderArcadeQuestion() {
-  const q = arcadeState.questions[arcadeState.idx];
-  if (!q) {
-    finishArcadeGame();
-    return;
-  }
-  arcadeState.locked = false;
-  document.getElementById("arc-qnum").textContent = String(arcadeState.idx + 1);
-  document.getElementById("arc-combo").textContent = String(arcadeState.combo);
-  document.getElementById("arc-score").textContent = String(arcadeState.score);
-
-  const judgeEl = document.getElementById("arc-judge");
-  judgeEl.className = "judge-banner";
-  judgeEl.textContent = "🎧 仔細聽發音，按下對應音軌！";
-
-  const isBlind = arcadeMode === "vocab_blind";
-  document.getElementById("arc-cue").textContent = isBlind
-    ? "【盲聽挑戰】只聽日語聲音，選出正確的中文意思！"
-    : q.ans.type === "vocab"
-    ? `提示中文：『${q.ans.zh}』— 找出對應的日文單字！`
-    : "聽發音找出對應的假名！（可用鍵盤 D / F / J / K）";
-
-  document.getElementById("arc-audio-btns").innerHTML = `
-    <button class="btn primary sm" id="arc-replay">🔊 再聽一次</button>
-    <button class="btn ghost sm" id="arc-replay-slow">🐢 慢速聽</button>
-  `;
-  document.getElementById("arc-replay").addEventListener("click", () => speakJapanese(q.ans.kana || q.ans.jp, { rate: 0.9 }));
-  document.getElementById("arc-replay-slow").addEventListener("click", () => speakJapanese(q.ans.kana || q.ans.jp, { rate: 0.62 }));
-
-  const laneBtns = document.querySelectorAll("#arcade-lanes .lane-btn");
-  q.options.forEach((opt, i) => {
-    const btn = laneBtns[i];
-    btn.disabled = false;
-    btn.classList.remove("hit-ok", "hit-wrong");
-    const valEl = btn.querySelector(".lane-val");
-    const subEl = btn.querySelector(".lane-sub");
-    if (isBlind) {
-      valEl.textContent = opt.zh;
-      valEl.style.fontSize = "17px";
-      subEl.textContent = "";
-    } else {
-      valEl.textContent = opt.jp;
-      valEl.style.fontSize = opt.jp.length >= 4 ? "19px" : "28px";
-      subEl.textContent = opt.type === "vocab" ? opt.kana : "";
-    }
-  });
-
-  // 自動唸出題目
-  setTimeout(() => speakJapanese(q.ans.kana || q.ans.jp, { rate: getSpeakRate() }), 140);
-}
-
-function handleArcadePick(laneIdx) {
-  if (!arcadeState.running || arcadeState.locked) return;
-  const q = arcadeState.questions[arcadeState.idx];
-  const chosen = q.options[laneIdx];
-  if (!chosen) return;
-  arcadeState.locked = true;
-
-  const laneBtns = document.querySelectorAll("#arcade-lanes .lane-btn");
-  const judgeEl = document.getElementById("arc-judge");
-
-  if (chosen.key === q.ans.key) {
-    arcadeState.combo += 1;
-    arcadeState.maxCombo = Math.max(arcadeState.maxCombo, arcadeState.combo);
-    arcadeState.correct += 1;
-    arcadeState.score += 100 + arcadeState.combo * 15;
-    laneBtns[laneIdx].classList.add("hit-ok");
-    judgeEl.className = "judge-banner perfect";
-    judgeEl.textContent = `✨ PERFECT! ${arcadeState.combo >= 3 ? `${arcadeState.combo} COMBO!` : ""} (${q.ans.jp} = ${q.ans.r})`;
-    playNoteSound("perfect", arcadeState.combo);
-    removeWeakItem(q.ans.key);
-  } else {
-    arcadeState.combo = 0;
-    laneBtns[laneIdx].classList.add("hit-wrong");
-    const rightIdx = q.options.findIndex((o) => o.key === q.ans.key);
-    if (rightIdx >= 0) laneBtns[rightIdx].classList.add("hit-ok");
-    judgeEl.className = "judge-banner miss";
-    judgeEl.textContent = `💫 MISS！正解是「${q.ans.jp}（${q.ans.r} / ${q.ans.zh}）」已加入弱點本`;
-    playNoteSound("miss");
-    addWeakItem(q.ans);
-  }
-
-  document.getElementById("arc-combo").textContent = String(arcadeState.combo);
-  document.getElementById("arc-score").textContent = String(arcadeState.score);
-
-  setTimeout(() => {
-    arcadeState.idx += 1;
-    renderArcadeQuestion();
-  }, 1150);
-}
-
-function finishArcadeGame() {
-  arcadeState.running = false;
-  document.querySelectorAll("#arcade-lanes .lane-btn").forEach((b) => (b.disabled = true));
-  const isFC = arcadeState.correct === arcadeState.questions.length;
-  state.bestCombo = Math.max(state.bestCombo || 0, arcadeState.maxCombo);
-  if (isFC) state.fullCombos = (state.fullCombos || 0) + 1;
-
-  const expGain = arcadeState.correct * 8 + (isFC ? 40 : 0);
-  const notesGain = arcadeState.correct * 2 + (isFC ? 15 : 0);
-  playNoteSound(isFC ? "fullcombo" : "perfect", 10);
-  addRewards(expGain, notesGain, isFC ? "🏆 FULL COMBO 全連擊！" : `🎹 演奏結束 ${arcadeState.correct}/10`);
-  bumpDaily("arcadeDone", 1);
-
-  const resBox = document.getElementById("arcade-result");
-  resBox.classList.remove("hidden");
-  resBox.innerHTML = `
-    <div style="font-size:24px;font-weight:900;color:${isFC ? "#FDE047" : "#5EEAD4"};margin-bottom:6px;">
-      ${isFC ? "🌟 FULL COMBO!! 太神啦喬喬！ 🌟" : "🎵 LIVE 演出完成！"}
-    </div>
-    <div style="font-size:15px;margin-bottom:12px;">
-      答對 <b>${arcadeState.correct} / ${arcadeState.questions.length}</b> 題 ｜ 最高連擊 <b>${arcadeState.maxCombo} COMBO</b> ｜ 總分 <b>${arcadeState.score}</b> ｜ 獲得 <b>+${expGain} EXP・+${notesGain} 🎵</b>
-    </div>
-    <button class="btn accent" id="btn-arc-again">🔁 再來一首！</button>
-  `;
-  document.getElementById("btn-arc-again").addEventListener("click", startArcadeGame);
-  document.getElementById("arc-audio-btns").innerHTML = `<button class="btn primary big-start" id="btn-arc-start">▶️ 再玩一局（10 題）</button>`;
-  document.getElementById("btn-arc-start").addEventListener("click", startArcadeGame);
-}
-
-/* ==========================================================================
-   TAB 4: 歌詞單字閃卡 (SRS)
-   ========================================================================== */
-let vocabCat = "all";
-let vocabIdx = 0;
-
-function getFilteredVocab() {
-  return vocabCat === "all" ? VOCAB_LIST : VOCAB_LIST.filter((v) => v.cat === vocabCat);
-}
-
-function renderVocabSection() {
-  const masteredCnt = Object.keys(state.vocabMastered).length;
-  document.getElementById("vocab-master-count").textContent = `已掌握 ${masteredCnt} / ${VOCAB_LIST.length} 詞`;
-
-  const pills = document.getElementById("vocab-cat-pills");
-  pills.innerHTML = VOCAB_CATEGORIES.map(
-    (c) => `<button class="seg-btn ${vocabCat === c.id ? "active" : ""}" data-vcat="${c.id}">${c.label}</button>`
-  ).join("");
-  pills.querySelectorAll("[data-vcat]").forEach((b) => {
-    b.addEventListener("click", () => {
-      vocabCat = b.dataset.vcat;
-      vocabIdx = 0;
-      renderVocabSection();
+      playNoteSound("pop");
+      startLesson(id);
     });
   });
 
-  const list = getFilteredVocab();
-  if (vocabIdx >= list.length) vocabIdx = 0;
-  if (vocabIdx < 0) vocabIdx = list.length - 1;
-  const item = list[vocabIdx];
-  const isDone = Boolean(state.vocabMastered[item.id]);
-
-  const catObj = VOCAB_CATEGORIES.find((c) => c.id === item.cat);
-  document.getElementById("fc-badge").textContent = `${catObj ? catObj.label : ""} ・ ${vocabIdx + 1}/${list.length} ${isDone ? "⭐已掌握" : ""}`;
-  document.getElementById("fc-jp").textContent = item.jp;
-  document.getElementById("fc-kana").textContent = item.kana;
-  document.getElementById("fc-romaji").textContent = item.r;
-  document.getElementById("fc-zh").textContent = item.zh;
-  document.getElementById("fc-ex-jp").textContent = item.ex;
-  document.getElementById("fc-ex-zh").textContent = item.exZh;
-  document.getElementById("fc-back").classList.add("hidden");
-  document.getElementById("fc-hint").classList.remove("hidden");
-
-  // 全部單字速查表
-  const grid = document.getElementById("vocab-mini-grid");
-  grid.innerHTML = list
-    .map(
-      (v, i) => `
-      <button class="vm-item ${state.vocabMastered[v.id] ? "done" : ""}" data-vidx="${i}">
-        <div class="vm-jp">${state.vocabMastered[v.id] ? "⭐ " : ""}${v.jp} <span style="font-size:11px;color:var(--primary-dark);">(${v.kana})</span></div>
-        <div class="vm-zh">${v.zh}</div>
-      </button>`
-    )
-    .join("");
-  grid.querySelectorAll(".vm-item").forEach((b) => {
-    b.addEventListener("click", () => {
-      vocabIdx = Number(b.dataset.vidx);
-      const picked = list[vocabIdx];
-      speakJapanese(picked.kana, { rate: getSpeakRate() });
-      renderVocabSection();
-    });
+  // 綁定單元重點小抄
+  container.querySelectorAll("[data-guide-unit]").forEach((btn) => {
+    btn.addEventListener("click", () => openUnitGuide(btn.dataset.guideUnit));
   });
 }
 
-/* ==========================================================================
-   TAB 5: 文法樂高積木
-   ========================================================================== */
-let activeGrammarUnitId = GRAMMAR_UNITS[0].id;
+function openUnitGuide(unitId) {
+  const unit = PATH_UNITS.find((u) => u.id === unitId);
+  if (!unit) return;
+  const modal = document.getElementById("guide-modal");
+  const titleEl = document.getElementById("guide-title");
+  const bodyEl = document.getElementById("guide-body");
+  if (!modal || !titleEl || !bodyEl) return;
 
-function renderGrammarSection() {
-  const totalQ = GRAMMAR_UNITS.reduce((a, u) => a + u.quizzes.length, 0);
-  document.getElementById("grammar-solved-count").textContent = `已通關 ${Object.keys(state.grammarSolved).length} / ${totalQ} 題`;
+  titleEl.textContent = `📖 Unit ${unit.num}｜重點小抄`;
 
-  const tabs = document.getElementById("grammar-unit-tabs");
-  tabs.innerHTML = GRAMMAR_UNITS.map(
-    (u) => `<button class="seg-btn ${activeGrammarUnitId === u.id ? "active" : ""}" data-gu="${u.id}">${u.stage}</button>`
-  ).join("");
-  tabs.querySelectorAll("[data-gu]").forEach((b) => {
-    b.addEventListener("click", () => {
-      activeGrammarUnitId = b.dataset.gu;
-      renderGrammarSection();
-    });
-  });
+  let extraHtml = "";
+  const firstLesson = unit.lessons[0];
+  if (firstLesson.type === "kana_hira" || firstLesson.type === "kana_kata") {
+    const isKata = firstLesson.type === "kana_kata";
+    const sampleChars = unit.lessons
+      .flatMap((l) => (l.chars ? l.chars.slice(0, 5) : []))
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .slice(0, 15);
+    extraHtml = `
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        ${sampleChars
+          .map((ch) => {
+            const k = kanaMap[ch];
+            if (!k) return "";
+            return `<button type="button" class="kw-pill" data-speak="${k.h}" style="font-size:15px;padding:6px 12px;">🔊 ${isKata ? k.k : k.h} (${k.r})</button>`;
+          })
+          .join("")}
+      </div>
+    `;
+  } else if (unit.lessons.some((l) => l.type === "vocab")) {
+    const vids = unit.lessons.flatMap((l) => l.ids || []).slice(0, 12);
+    extraHtml = `
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        ${vids
+          .map((id) => {
+            const v = vocabById[id];
+            if (!v) return "";
+            return `<button type="button" class="kw-pill" data-speak="${v.kana}">🔊 ${escapeHtml(v.jp)}＝${escapeHtml(v.zh.replace(/（[^）]*）/g, ""))}</button>`;
+          })
+          .join("")}
+      </div>
+    `;
+  } else if (unit.lessons.some((l) => l.type === "grammar")) {
+    const gIds = unit.lessons.filter((l) => l.type === "grammar").map((l) => l.unitId);
+    extraHtml = gIds
+      .map((gid) => {
+        const gu = GRAMMAR_UNITS.find((x) => x.id === gid);
+        if (!gu) return "";
+        return gu.cheatsheet
+          .map((c) => `<div class="guide-lesson-item"><span>✨ ${escapeHtml(c.chip)}</span><span style="font-weight:600;color:var(--text-muted);font-size:13px;">${escapeHtml(c.desc)}</span></div>`)
+          .join("");
+      })
+      .join("");
+  }
 
-  const unit = GRAMMAR_UNITS.find((u) => u.id === activeGrammarUnitId) || GRAMMAR_UNITS[0];
-  const view = document.getElementById("grammar-unit-view");
-  view.innerHTML = `
-    <h3 style="font-size:17px;font-weight:900;margin-bottom:6px;">${unit.title}</h3>
-    <p class="sub-note">${unit.intro}</p>
-    <div class="cheat-grid">
-      ${unit.cheatsheet
-        .map(
-          (c) => `
-        <div class="cheat-chip-card">
-          <div class="cheat-head">🧱 ${c.chip}</div>
-          <div class="cheat-desc">${c.desc}</div>
-        </div>`
-        )
-        .join("")}
-    </div>
-    <div class="g-quiz-list">
-      ${unit.quizzes
-        .map((q, qi) => {
-          const qid = `${unit.id}_${qi}`;
-          const solved = Boolean(state.grammarSolved[qid]);
+  bodyEl.innerHTML = `
+    <p style="margin:0;font-weight:700;color:var(--text-muted);">${escapeHtml(unit.subtitle)}</p>
+    ${extraHtml}
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+      ${unit.lessons
+        .map((l) => {
+          const done = Boolean(state.completedLessons[l.id]);
+          const unlocked = isLessonUnlocked(l.id);
           return `
-            <div class="g-quiz-card ${solved ? "solved" : ""}" id="gq-${qid}">
-              <div class="gq-prompt">${solved ? "✅ " : ""}Q${qi + 1}. ${q.prompt}</div>
-              <div class="gq-sentence">
-                ${q.before}<span class="gq-blank" id="blank-${qid}">${solved ? q.answer : "？"}</span>${q.after}
-                <button class="btn ghost xs" style="margin-left:8px;" data-gspeak="${q.fullJp}">🔊 聽整句</button>
-              </div>
-              <div class="gq-opts">
-                ${q.options
-                  .map((opt) => `<button class="btn ghost sm gq-opt-btn" data-qid="${qid}" data-qi="${qi}" data-opt="${opt}">${opt}</button>`)
-                  .join("")}
-              </div>
-              <div class="gq-feedback ${solved ? "ok" : "hidden"}" id="fb-${qid}">
-                ${solved ? `✅ <b>${q.fullJp}</b>（${q.fullZh}）— ${q.explain}` : ""}
-              </div>
-            </div>`;
+            <div class="guide-lesson-item">
+              <span>${l.icon} ${escapeHtml(l.title)}</span>
+              <button type="button" class="btn-3d ${unlocked ? "btn-primary" : "btn-ghost"} btn-sm" data-jump-lesson="${l.id}">
+                ${done ? "⭐ 重玩" : unlocked ? "開始" : "🔒 未解鎖"}
+              </button>
+            </div>
+          `;
         })
         .join("")}
     </div>
   `;
 
-  view.querySelectorAll("[data-gspeak]").forEach((b) => {
-    b.addEventListener("click", () => speakJapanese(b.dataset.gspeak, { rate: getSpeakRate() }));
+  bodyEl.querySelectorAll("[data-speak]").forEach((btn) => {
+    btn.addEventListener("click", () => sayJp(btn.dataset.speak));
   });
-
-  view.querySelectorAll(".gq-opt-btn").forEach((btn) => {
+  bodyEl.querySelectorAll("[data-jump-lesson]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const qi = Number(btn.dataset.qi);
-      const qid = btn.dataset.qid;
-      const opt = btn.dataset.opt;
-      const q = unit.quizzes[qi];
-      const fb = document.getElementById(`fb-${qid}`);
-      const blank = document.getElementById(`blank-${qid}`);
-
-      if (opt === q.answer) {
-        blank.textContent = q.answer;
-        fb.className = "gq-feedback ok";
-        fb.innerHTML = `✅ 答對了！<b>${q.fullJp}</b>（${q.fullZh}）— ${q.explain}`;
-        playNoteSound("perfect", 5);
-        speakJapanese(q.fullJp, { rate: getSpeakRate() });
-        if (!state.grammarSolved[qid]) {
-          state.grammarSolved[qid] = true;
-          addRewards(25, 8, "🧱 文法積木過關！");
-          document.getElementById(`gq-${qid}`).classList.add("solved");
-          document.getElementById("grammar-solved-count").textContent = `已通關 ${Object.keys(state.grammarSolved).length} / ${totalQ} 題`;
-        }
-      } else {
-        fb.className = "gq-feedback no";
-        fb.innerHTML = `💡 再想一下喔！提示：看上面彩色積木卡找找看哪一個最適合！`;
-        playNoteSound("miss");
+      const lid = btn.dataset.jumpLesson;
+      if (!isLessonUnlocked(lid)) {
+        showToast("🔒 先完成上一關就能解鎖喔！");
+        return;
       }
+      modal.classList.remove("is-open");
+      modal.setAttribute("aria-hidden", "true");
+      startLesson(lid);
     });
   });
+
+  modal.classList.add("is-open");
+  modal.setAttribute("aria-hidden", "false");
 }
 
 /* ==========================================================================
-   TAB 6: 歌詞拆解＆跟讀舞台 + 經典名曲解碼卡
+   View 2: 50音發音字表 (Duolingo Characters Tab)
    ========================================================================== */
-let activeSongId = PRACTICE_SONGS[0].id;
-let lyricAssist = "full"; // full | noromaji | blind
+function renderKanaTab() {
+  const board = document.getElementById("kana-board");
+  if (!board) return;
 
-function renderLyricsSection() {
-  const songTabs = document.getElementById("song-select-tabs");
-  songTabs.innerHTML = PRACTICE_SONGS.map((s) => {
-    const cleanName = s.title.replace(/（[^）]*）/g, "").replace(/\s+/g, "");
-    return `<button class="seg-btn ${activeSongId === s.id ? "active" : ""}" data-sid="${s.id}">${s.level.split("｜")[0]}・${cleanName}</button>`;
-  }).join("");
-  songTabs.querySelectorAll("[data-sid]").forEach((b) => {
-    b.addEventListener("click", () => {
-      activeSongId = b.dataset.sid;
-      renderLyricsSection();
+  if (kanaScriptTab === "hira" || kanaScriptTab === "kata") {
+    const isKata = kanaScriptTab === "kata";
+    board.innerHTML = KANA_ROWS.map((row) => {
+      const chars = BASIC_KANA.filter((k) => k.row === row.id);
+      return `
+        <div class="kana-row-card">
+          <div class="kana-row-head">
+            <span class="kana-row-name">${escapeHtml(row.label)}</span>
+            <span class="kana-row-tip">${escapeHtml(row.tip)}</span>
+          </div>
+          <div class="kana-grid-5">
+            ${chars
+              .map((k) => {
+                const mastered = Boolean(state.kanaMastered[k.h]);
+                return `
+                  <button type="button" class="kana-tile ${mastered ? "is-mastered" : ""}" data-kana="${k.h}">
+                    ${mastered ? `<span class="kana-dot">⭐</span>` : ""}
+                    <span class="kana-char">${isKata ? k.k : k.h}</span>
+                    <span class="kana-romaji">${k.r}</span>
+                  </button>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    board.querySelectorAll("[data-kana]").forEach((tile) => {
+      tile.addEventListener("click", () => {
+        const ch = tile.dataset.kana;
+        sayJp(ch);
+        openKanaDrawer(ch, kanaScriptTab === "kata");
+      });
     });
-  });
-
-  const song = PRACTICE_SONGS.find((s) => s.id === activeSongId) || PRACTICE_SONGS[0];
-  const stage = document.getElementById("song-stage");
-
-  stage.innerHTML = `
-    <div class="song-header">
-      <div>
-        <div style="font-size:12px;font-weight:900;color:var(--accent);">${song.level}</div>
-        <h3 style="font-size:18px;font-weight:900;">🎵 ${song.title}</h3>
-        <div style="font-size:12.5px;color:var(--text-muted);">${song.bpmHint}</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn ghost sm" id="btn-play-song-slow">🐢 慢速連播 (0.68x)</button>
-        <button class="btn primary sm" id="btn-play-song-all">▶️ 全曲原速連播</button>
-      </div>
-    </div>
-
-    <div class="lyric-lines">
-      ${song.lines
-        .map(
-          (line, li) => `
-        <div class="lyric-line-card">
-          <div class="lyric-tokens">
-            ${line.tokens
+  } else {
+    // 濁音・半濁音・拗音
+    const dakuHtml = DAKUTEN_KANA.map(
+      (grp) => `
+        <div class="kana-row-card">
+          <div class="kana-row-head"><span class="kana-row-name">${escapeHtml(grp.group)}</span></div>
+          <div class="kana-grid-5">
+            ${grp.items
               .map(
-                (tk, ti) => `
-              <button class="token-btn" data-li="${li}" data-ti="${ti}">
-                ${lyricAssist !== "blind" && tk.kana !== tk.jp ? `<span class="tk-kana">${tk.kana}</span>` : ""}
-                <span class="tk-jp ${lyricAssist === "blind" ? "blind-mask" : ""}">${tk.jp}</span>
-                ${lyricAssist === "full" ? `<span class="tk-rom">${tk.r}</span>` : ""}
-              </button>`
+                (it) => `
+                  <button type="button" class="kana-tile" data-say="${it.h}">
+                    <span class="kana-char">${it.h}</span>
+                    <span class="kana-romaji">${it.r} (${it.k})</span>
+                  </button>
+                `
               )
               .join("")}
           </div>
-          <div class="lyric-zh-row">
-            <span class="${lyricAssist === "blind" ? "blind-mask" : ""}" title="${lyricAssist === "blind" ? "點我偷看中文" : ""}" data-reveal>💬 ${line.zh}</span>
-            <div style="display:flex;gap:6px;">
-              <button class="btn ghost xs" data-lplay="${line.jp}" data-slow="1">🐢 慢讀</button>
-              <button class="btn primary xs" data-lplay="${line.jp}" data-slow="0">🔊 唸這句</button>
-            </div>
-          </div>
-        </div>`
-        )
-        .join("")}
+        </div>
+      `
+    ).join("");
+
+    const yoonHtml = `
+      <div class="kana-row-card">
+        <div class="kana-row-head">
+          <span class="kana-row-name">拗音（小 ゃ・ゅ・ょ 合體音）</span>
+          <span class="kana-row-tip">點擊即可聽標準日文發音！</span>
+        </div>
+        <div class="kana-grid-5">
+          ${YOON_KANA.map(
+            (y) => `
+              <button type="button" class="kana-tile" data-say="${y.h}">
+                <span class="kana-char" style="font-size:22px;">${y.h}</span>
+                <span class="kana-romaji">${y.r}</span>
+              </button>
+            `
+          ).join("")}
+        </div>
+      </div>
+    `;
+    board.innerHTML = dakuHtml + yoonHtml;
+    board.querySelectorAll("[data-say]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        playNoteSound("pop");
+        sayJp(btn.dataset.say);
+      });
+    });
+  }
+}
+
+function openKanaDrawer(hChar, isKata) {
+  const k = kanaMap[hChar];
+  if (!k) return;
+  const drawer = document.getElementById("kana-drawer");
+  const titleEl = document.getElementById("kana-drawer-title");
+  const bodyEl = document.getElementById("kana-drawer-body");
+  if (!drawer || !titleEl || !bodyEl) return;
+
+  const displayChar = isKata ? k.k : k.h;
+  const pairLabel = isKata ? `對應平假名：${k.h}` : `對應片假名：${k.k}`;
+  const exWord = isKata ? k.kWord : k.word;
+  const exZh = isKata ? k.kWordZh : k.wordZh;
+
+  titleEl.textContent = `${displayChar} [${k.r}]｜發音與手寫練習`;
+  bodyEl.innerHTML = `
+    <div class="intro-card" style="padding:18px;">
+      <div class="intro-main" style="font-size:64px;">${displayChar}</div>
+      <div class="intro-sub">[${k.r}] ・ ${pairLabel}</div>
+      <div class="audio-btn-group">
+        <button type="button" class="btn-3d btn-sky btn-sm" id="kd-play">🔊 聽發音</button>
+        <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-slow">🐢 慢速聽</button>
+        <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-word">🎵 ${escapeHtml(exWord)}（${escapeHtml(exZh)}）</button>
+      </div>
+      <div class="intro-tip">💡 記憶口訣：${escapeHtml(k.mnemonic)}</div>
+    </div>
+
+    <div class="trace-wrap">
+      <div style="font-weight:900;font-size:15px;">✍️ 跟著淡綠色字範描寫看看：</div>
+      <div class="trace-canvas-box">
+        <canvas id="kd-canvas" width="240" height="240"></canvas>
+      </div>
+      <div class="trace-tools">
+        <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-clear">🧽 重寫</button>
+        <button type="button" class="btn-3d btn-primary btn-sm" id="kd-done">⭐ 我學會了！</button>
+      </div>
     </div>
   `;
 
-  // 盲聽點擊偷看
-  stage.querySelectorAll("[data-reveal], .blind-mask").forEach((el) => {
-    el.addEventListener("click", () => el.classList.toggle("revealed"));
+  drawer.classList.add("is-open");
+  drawer.setAttribute("aria-hidden", "false");
+
+  const canvas = document.getElementById("kd-canvas");
+  const tracer = attachTraceCanvas(canvas, displayChar, () => {});
+
+  document.getElementById("kd-play")?.addEventListener("click", () => sayJp(k.h));
+  document.getElementById("kd-slow")?.addEventListener("click", () => sayJp(k.h, true));
+  document.getElementById("kd-word")?.addEventListener("click", () => sayJp(exWord));
+  document.getElementById("kd-clear")?.addEventListener("click", () => tracer.clear());
+  document.getElementById("kd-done")?.addEventListener("click", () => {
+    state.kanaMastered[k.h] = true;
+    state.writeCount = (state.writeCount || 0) + 1;
+    state.notes += 2;
+    state.exp += 5;
+    saveState();
+    syncChromeUI();
+    renderKanaTab();
+    playNoteSound("perfect", 3);
+    showToast(`⭐ 已收藏「${displayChar} (${k.r})」＋2 音符！`);
+    drawer.classList.remove("is-open");
+    drawer.setAttribute("aria-hidden", "true");
   });
+}
 
-  // 逐詞點擊解析
-  stage.querySelectorAll(".token-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      stage.querySelectorAll(".token-btn").forEach((x) => x.classList.remove("active"));
-      btn.classList.add("active");
-      const li = Number(btn.dataset.li);
-      const ti = Number(btn.dataset.ti);
-      const tk = song.lines[li].tokens[ti];
-      speakJapanese(tk.kana || tk.jp, { rate: getSpeakRate() });
-      state.lyricClicks = (state.lyricClicks || 0) + 1;
-      bumpDaily("vocabOrLyricDone", 1);
-      checkAchievements();
-      saveState();
-      renderHUD();
+/* ==========================================================================
+   View 3: 我的檔案 (Profile, Badges, Themes, Classic Song Keywords, Backup)
+   ========================================================================== */
+function renderProfile() {
+  const host = document.getElementById("profile-container");
+  if (!host) return;
+  const allLessons = getAllLessonsFlat();
+  const clearedCount = allLessons.filter((l) => state.completedLessons[l.id]).length;
+  const kanaCount = Object.keys(state.kanaMastered).length;
+  const vocabCount = Object.keys(state.vocabMastered).length;
+  const { lv, title } = getLevelInfo();
 
-      document.getElementById("word-inspector").innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-          <div>
-            <span class="tag-pill" style="margin-right:6px;">${tk.role}</span>
-            <b style="font-size:20px;color:var(--primary-dark);">${tk.jp}</b>
-            <span style="color:var(--text-muted);font-weight:800;">（${tk.kana} / ${tk.r}）</span>
-            ＝ <b style="font-size:17px;color:var(--accent);">${tk.zh}</b>
-          </div>
-          <button class="btn primary xs" id="wi-replay">🔊 重唸這個詞</button>
-        </div>`;
-      document.getElementById("wi-replay").addEventListener("click", () => speakJapanese(tk.kana || tk.jp, { rate: 0.72 }));
-    });
-  });
-
-  // 單句發音
-  stage.querySelectorAll("[data-lplay]").forEach((b) => {
-    b.addEventListener("click", () => {
-      const slow = b.dataset.slow === "1";
-      speakJapanese(b.dataset.lplay, { rate: slow ? 0.65 : 0.92 });
-    });
-  });
-
-  // 全曲依序連播
-  const playSequence = (rate) => {
-    let i = 0;
-    const next = () => {
-      if (i >= song.lines.length) return;
-      const line = song.lines[i++];
-      speakJapanese(line.jp, { rate, onEnd: () => setTimeout(next, 320) });
-    };
-    next();
-  };
-  document.getElementById("btn-play-song-slow").addEventListener("click", () => playSequence(0.68));
-  document.getElementById("btn-play-song-all").addEventListener("click", () => playSequence(0.92));
-
-  // 經典名曲解碼卡
-  const cGrid = document.getElementById("classic-songs-grid");
-  cGrid.innerHTML = CLASSIC_SONG_DECODERS.map(
-    (c) => `
-      <div class="classic-card">
-        <div class="cc-title">🎵 ${c.titleJp}</div>
-        <div class="cc-sub">${c.zh} ・ ${c.difficulty}</div>
-        <div class="cc-kws">
-          ${c.keywords
-            .map((kw) => `<button class="cc-kw-btn" data-cspeak="${kw.jp}">🔊 ${kw.jp}＝${kw.zh}</button>`)
-            .join("")}
+  host.innerHTML = `
+    <div class="profile-stack">
+      <div class="profile-hero">
+        <img src="./assets/mascot.jpg" alt="喬喬的學習夥伴" class="profile-avatar" />
+        <div style="flex:1;min-width:200px;">
+          <div style="font-size:22px;font-weight:900;">喬喬的初音日文檔案</div>
+          <div style="font-weight:800;color:var(--brand-dark);margin-top:2px;">Lv.${lv} ・ ${escapeHtml(title)}</div>
+          <div style="font-size:13px;color:var(--text-muted);font-weight:700;margin-top:4px;">目標：3 年聽懂初音未來的每一首日文歌！</div>
         </div>
-        <div class="cc-tip">💡 ${c.tip}</div>
-      </div>`
-  ).join("");
-  cGrid.querySelectorAll("[data-cspeak]").forEach((b) => {
-    b.addEventListener("click", () => speakJapanese(b.dataset.cspeak, { rate: getSpeakRate() }));
-  });
-}
+      </div>
 
-/* ==========================================================================
-   TAB 7: 成就徽章＆進度備份
-   ========================================================================== */
-function renderAchievements() {
-  const unlockedCount = ACHIEVEMENTS.filter((a) => state.unlockedAch[a.id]).length;
-  document.getElementById("ach-count").textContent = `${unlockedCount} / ${ACHIEVEMENTS.length} 已解鎖`;
-  document.getElementById("ach-grid").innerHTML = ACHIEVEMENTS.map((a) => {
-    const ok = Boolean(state.unlockedAch[a.id]);
-    return `
-      <div class="ach-item ${ok ? "unlocked" : ""}">
-        <div class="ach-icon">${a.icon}</div>
-        <div class="ach-title">${a.title}</div>
-        <div class="ach-desc">${ok ? "✅ 已解鎖！" : a.desc}</div>
-      </div>`;
-  }).join("");
-}
+      <div class="profile-stats-grid">
+        <div class="p-stat-box"><div class="p-stat-num">${clearedCount}/${allLessons.length}</div><div class="p-stat-label">完成關卡</div></div>
+        <div class="p-stat-box"><div class="p-stat-num">${state.streak}</div><div class="p-stat-label">連勝天數 🔥</div></div>
+        <div class="p-stat-box"><div class="p-stat-num">${kanaCount}/46</div><div class="p-stat-label">學會 50 音</div></div>
+        <div class="p-stat-box"><div class="p-stat-num">${vocabCount}</div><div class="p-stat-label">歌詞單字</div></div>
+      </div>
 
-/* ==========================================================================
-   事件綁定與初始化
-   ========================================================================== */
-function bindGlobalEvents() {
-  document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-  });
+      <div class="profile-card">
+        <h2>🎨 選擇舞台配色主題</h2>
+        <div class="theme-row">
+          <button type="button" class="theme-chip ${state.theme === "miku" ? "is-active" : ""}" data-set-theme="miku">💚 初音蔥綠</button>
+          <button type="button" class="theme-chip ${state.theme === "sakura" ? "is-active" : ""}" data-set-theme="sakura">🌸 櫻花初音</button>
+          <button type="button" class="theme-chip ${state.theme === "night" ? "is-active" : ""}" data-set-theme="night">🌌 未來星夜</button>
+        </div>
+      </div>
 
-  // 主題切換
-  const themes = ["teal", "sakura", "night"];
-  document.getElementById("btn-theme").addEventListener("click", () => {
-    const idx = (themes.indexOf(state.theme) + 1) % themes.length;
-    state.theme = themes[idx];
-    saveState();
-    renderHUD();
-  });
+      <div class="profile-card">
+        <h2>🏆 學習成就徽章</h2>
+        <div class="badge-grid">
+          ${ACHIEVEMENTS.map((a) => {
+            const ok = a.check(state);
+            return `
+              <div class="badge-item ${ok ? "is-unlocked" : ""}">
+                <div class="badge-icon">${a.icon}</div>
+                <div class="badge-name">${escapeHtml(a.title)}</div>
+                <div class="badge-desc">${escapeHtml(a.desc)}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
 
-  // 語速切換
-  document.getElementById("btn-speed").addEventListener("click", () => {
-    state.speedMode = state.speedMode === "slow" ? "normal" : "slow";
-    saveState();
-    renderHUD();
-    showToast(state.speedMode === "slow" ? "🐢 已切換慢速清晰發音！" : "🔊 已切換正常發音！");
-  });
+      <div class="profile-card">
+        <h2>🎧 初音經典名曲關鍵字彩蛋（點一下聽發音）</h2>
+        <div class="decoder-list">
+          ${CLASSIC_SONG_DECODERS.map(
+            (s) => `
+              <div class="decoder-card">
+                <div class="decoder-head">
+                  <span>🎵 ${escapeHtml(s.titleJp)}</span>
+                  <button type="button" class="kw-pill" data-say-kw="${escapeHtml(s.kana)}">🔊 聽曲名</button>
+                </div>
+                <div style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-top:2px;">${escapeHtml(s.zh)}</div>
+                <div class="decoder-kw-row">
+                  ${s.keywords
+                    .map(
+                      (kw) => `<button type="button" class="kw-pill" data-say-kw="${escapeHtml(kw.jp)}">${escapeHtml(kw.jp)}＝${escapeHtml(kw.zh)}</button>`
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `
+          ).join("")}
+        </div>
+      </div>
 
-  // Home 快捷按鈕
-  document.getElementById("btn-test-jp").addEventListener("click", () => {
-    speakJapanese("こんにちは！きょうも いっしょに にほんごを たのしく べんきょう しようね！", { rate: getSpeakRate() });
-    setMascotSpeech("こんにちは！今日も一緒に日本語を楽しく勉強しようね♪（你好！今天也一起開心學日文吧♪）");
-  });
-  document.getElementById("btn-go-arcade").addEventListener("click", () => switchTab("arcade"));
-  document.getElementById("btn-drill-weak").addEventListener("click", () => {
-    arcadeMode = "weak";
-    document.querySelectorAll("#arcade-modes .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.amode === "weak"));
-    switchTab("arcade");
-    startArcadeGame();
-  });
+      <div class="profile-card">
+        <h2>⚙️ 學習設定與家長進度備份</h2>
+        <div class="toggle-row">
+          <div>
+            <div style="font-weight:900;font-size:15px;">🔓 自由跳關探索模式</div>
+            <div style="font-size:12.5px;color:var(--text-muted);font-weight:600;">開啟後可直接點選全部 32 關試玩；關閉則恢復多鄰國單向循序解鎖</div>
+          </div>
+          <button type="button" class="switch-btn ${state.unlockAll ? "is-on" : ""}" id="toggle-unlock-all" aria-label="切換自由跳關模式"></button>
+        </div>
+        <div class="backup-actions">
+          <button type="button" class="btn-3d btn-ghost btn-sm" id="export-json-btn">📥 匯出進度備份</button>
+          <label class="btn-3d btn-ghost btn-sm" style="cursor:pointer;">
+            📤 匯入進度
+            <input type="file" id="import-json-input" accept="application/json" style="display:none;" />
+          </label>
+          <button type="button" class="btn-3d btn-ghost btn-sm" id="reset-progress-btn" style="color:var(--err-text);">🔄 重置進度</button>
+        </div>
+      </div>
+    </div>
+  `;
 
-  // 50 音模式切換
-  document.querySelectorAll("#kana-mode-tabs .seg-btn").forEach((b) => {
-    b.addEventListener("click", () => {
-      document.querySelectorAll("#kana-mode-tabs .seg-btn").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      kanaMode = b.dataset.kmode;
-      renderKanaSection();
-    });
-  });
-
-  // 節奏遊戲綁定
-  document.querySelectorAll("#arcade-modes .seg-btn").forEach((b) => {
-    b.addEventListener("click", () => {
-      document.querySelectorAll("#arcade-modes .seg-btn").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      arcadeMode = b.dataset.amode;
-    });
-  });
-  document.getElementById("btn-arc-start").addEventListener("click", startArcadeGame);
-  document.querySelectorAll("#arcade-lanes .lane-btn").forEach((btn) => {
-    btn.addEventListener("click", () => handleArcadePick(Number(btn.dataset.lane)));
-  });
-  window.addEventListener("keydown", (e) => {
-    if (!arcadeState.running) return;
-    const keyMap = { d: 0, f: 1, j: 2, k: 3 };
-    const lane = keyMap[e.key.toLowerCase()];
-    if (lane !== undefined) handleArcadePick(lane);
-  });
-
-  // 單字閃卡綁定
-  document.getElementById("vocab-flashcard").addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
-    document.getElementById("fc-back").classList.toggle("hidden");
-    document.getElementById("fc-hint").classList.toggle("hidden");
-  });
-  document.getElementById("fc-speak-slow").addEventListener("click", () => {
-    const it = getFilteredVocab()[vocabIdx];
-    speakJapanese(it.kana, { rate: 0.62 });
-  });
-  document.getElementById("fc-speak-norm").addEventListener("click", () => {
-    const it = getFilteredVocab()[vocabIdx];
-    speakJapanese(it.kana, { rate: 0.92 });
-  });
-  document.getElementById("fc-speak-ex").addEventListener("click", () => {
-    const it = getFilteredVocab()[vocabIdx];
-    speakJapanese(it.ex, { rate: getSpeakRate() });
-  });
-  document.getElementById("fc-prev").addEventListener("click", () => {
-    vocabIdx -= 1;
-    renderVocabSection();
-  });
-  document.getElementById("fc-next").addEventListener("click", () => {
-    vocabIdx += 1;
-    renderVocabSection();
-  });
-  document.getElementById("fc-again").addEventListener("click", () => {
-    const it = getFilteredVocab()[vocabIdx];
-    addWeakItem({ type: "vocab", key: `v_${it.id}`, jp: it.jp, kana: it.kana, r: it.r, zh: it.zh });
-    showToast(`🔁 已將「${it.jp}」加入弱點本，等會兒再考考你！`);
-    vocabIdx += 1;
-    renderVocabSection();
-  });
-  document.getElementById("fc-know").addEventListener("click", () => {
-    const it = getFilteredVocab()[vocabIdx];
-    const isNew = !state.vocabMastered[it.id];
-    state.vocabMastered[it.id] = true;
-    removeWeakItem(`v_${it.id}`);
-    playNoteSound("perfect", 4);
-    if (isNew) addRewards(15, 5, `⭐ 記住「${it.jp}＝${it.zh}」！`);
-    bumpDaily("vocabOrLyricDone", 1);
-    vocabIdx += 1;
-    renderVocabSection();
-  });
-
-  // 歌詞輔助模式切換
-  document.querySelectorAll("#lyric-assist-tabs .seg-btn").forEach((b) => {
-    b.addEventListener("click", () => {
-      document.querySelectorAll("#lyric-assist-tabs .seg-btn").forEach((x) => x.classList.remove("active"));
-      b.classList.add("active");
-      lyricAssist = b.dataset.assist;
-      renderLyricsSection();
-    });
-  });
-
-  // 進度備份與還原
-  document.getElementById("btn-export-save").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `qiaoqiao_miku_jp_backup_${todayStr()}.json`;
-    a.click();
-    showToast("💾 已下載進度備份檔！");
-  });
-  document.getElementById("input-import-save").addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const txt = await file.text();
-      const imported = JSON.parse(txt);
-      if (typeof imported.exp !== "number") throw new Error("格式不正確");
-      state = { ...defaultState(), ...imported };
+  host.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.theme = btn.dataset.setTheme;
       saveState();
-      renderAll();
-      showToast("✅ 已成功還原學習進度！");
-    } catch {
-      showToast("❌ 備份檔格式無效");
-    }
+      syncChromeUI();
+      renderProfile();
+      playNoteSound("pop");
+    });
   });
-  document.getElementById("btn-reset-save").addEventListener("click", () => {
-    if (!confirm("確定要清空所有學習進度、星數與成就重新開始嗎？")) return;
+
+  host.querySelectorAll("[data-say-kw]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.lyricClicks = (state.lyricClicks || 0) + 1;
+      saveState();
+      sayJp(btn.dataset.sayKw);
+    });
+  });
+
+  document.getElementById("toggle-unlock-all")?.addEventListener("click", () => {
+    state.unlockAll = !state.unlockAll;
+    saveState();
+    renderProfile();
+    showToast(state.unlockAll ? "🔓 已開啟自由探索，全部 32 關都能點選！" : "🗺️ 已切回多鄰國單一路線循序解鎖！");
+  });
+
+  document.getElementById("export-json-btn")?.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `qiaoqiao-miku-jp-backup-${todayStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("📥 學習進度已下載保存！");
+  });
+
+  document.getElementById("import-json-input")?.addEventListener("change", (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || "{}"));
+        state = { ...defaultState(), ...parsed };
+        saveState();
+        syncChromeUI();
+        renderProfile();
+        showToast("📤 進度匯入成功！");
+      } catch {
+        showToast("⚠️ 檔案格式不正確，無法匯入");
+      }
+    };
+    reader.readAsText(file);
+  });
+
+  document.getElementById("reset-progress-btn")?.addEventListener("click", () => {
+    if (!window.confirm("確定要清空喬喬的所有學習進度重新開始嗎？建議先按「匯出進度備份」喔！")) return;
     state = defaultState();
     saveState();
-    renderAll();
-    showToast("🗑️ 已重置全部學習進度");
+    syncChromeUI();
+    renderProfile();
+    showToast("🔄 已重置為全新起點！");
   });
 }
 
-function renderAll() {
-  renderHUD();
-  renderDailyQuests();
-  renderWeakBox();
-  renderRoadmap();
-  renderKanaSection();
-  renderVocabSection();
-  renderGrammarSection();
-  renderLyricsSection();
-  renderAchievements();
+/* ==========================================================================
+   Fullscreen Focused Lesson Player (Duolingo Signature Flow)
+   ========================================================================== */
+function startLesson(lessonId, jumpStepIdx = 0, silentDemo = false) {
+  const lesson = getAllLessonsFlat().find((l) => l.id === lessonId);
+  if (!lesson) return;
 
-  const vs = getVoiceStatus();
-  const badge = document.getElementById("voice-status-badge");
-  badge.textContent = vs.ok ? `✅ ${vs.name}` : `⚠️ ${vs.name}`;
+  const steps = buildLessonSteps(lesson);
+  const clampedIdx = Math.max(0, Math.min(jumpStepIdx, steps.length - 1));
+
+  session = {
+    lesson,
+    steps,
+    index: clampedIdx,
+    totalInitial: steps.length,
+    hearts: 5,
+    correctCount: 0,
+    attempts: 0,
+    combo: 0,
+    maxCombo: 0,
+    phase: "answering",
+    feedback: null,
+    selectedId: null,
+    matchState: null,
+    bankPicked: [],
+    traceDone: false,
+    silentDemo
+  };
+
+  const modal = document.getElementById("lesson-modal");
+  modal.classList.add("is-open");
+  modal.setAttribute("aria-hidden", "false");
+  document.body.style.overflow = "hidden";
+
+  renderLessonStep();
 }
 
-bindGlobalEvents();
-renderAll();
+function closeLessonModal(scrollToNext = false) {
+  session = null;
+  const modal = document.getElementById("lesson-modal");
+  modal.classList.remove("is-open");
+  modal.setAttribute("aria-hidden", "true");
+  document.body.style.overflow = "";
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  syncChromeUI();
+  renderPath();
 
-// 支援網址 ?tab=kana|arcade|vocab|grammar|lyrics|awards 直接開啟指定分頁
-const initTab = new URLSearchParams(window.location.search).get("tab");
-if (initTab && document.getElementById(`panel-${initTab}`)) {
-  switchTab(initTab);
+  if (scrollToNext) {
+    setTimeout(() => {
+      const curNode = document.querySelector(".path-node-wrap.is-current");
+      curNode?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 120);
+  }
 }
+
+function updateLessonTopbar() {
+  if (!session) return;
+  const pct =
+    session.phase === "complete"
+      ? 100
+      : Math.max(6, Math.round((session.index / session.steps.length) * 100));
+  const fill = document.getElementById("lesson-progress-fill");
+  if (fill) fill.style.width = `${pct}%`;
+
+  const heartsEl = document.getElementById("lesson-hearts");
+  if (heartsEl) {
+    heartsEl.innerHTML = `❤️ <b>${session.hearts}</b>`;
+  }
+}
+
+function renderLessonStep() {
+  if (!session) return;
+  updateLessonTopbar();
+
+  if (session.index >= session.steps.length) {
+    renderLessonComplete();
+    return;
+  }
+
+  const step = session.steps[session.index];
+  session.phase = "answering";
+  session.feedback = null;
+  session.selectedId = null;
+  session.bankPicked = [];
+  session.traceDone = false;
+  session.matchState = null;
+
+  const stage = document.getElementById("lesson-stage");
+  if (!stage) return;
+
+  const retryPill = step._isRetry ? `<span class="step-retry-pill">🔄 溫習再挑戰</span>` : "";
+
+  if (step.kind === "intro") {
+    const mainLen = String(step.main || "").length;
+    const mainCls = mainLen <= 2 ? "" : mainLen <= 8 ? "is-word" : "is-long";
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <div class="intro-card">
+        <div class="intro-main ${mainCls}">${escapeHtml(step.main)}</div>
+        <div class="intro-sub">${escapeHtml(step.sub)}</div>
+        ${
+          step.speak
+            ? `<div class="audio-btn-group">
+                 <button type="button" class="btn-3d btn-sky" id="step-play-btn">🔊 聽發音</button>
+                 <button type="button" class="btn-3d btn-ghost" id="step-slow-btn">🐢 慢速</button>
+               </div>`
+            : ""
+        }
+        <div class="intro-tip">💡 ${escapeHtml(step.tip)}</div>
+        ${
+          step.example
+            ? `<button type="button" class="intro-example-btn" id="step-ex-btn">${step.exampleSpeak ? "🎵 " : "📌 "}${escapeHtml(step.example)}</button>`
+            : ""
+        }
+      </div>
+    `;
+    document.getElementById("step-play-btn")?.addEventListener("click", () => sayJp(step.speak));
+    document.getElementById("step-slow-btn")?.addEventListener("click", () => sayJp(step.speak, true));
+    if (step.exampleSpeak) {
+      document.getElementById("step-ex-btn")?.addEventListener("click", () => sayJp(step.exampleSpeak));
+    }
+    if (step.speak && !session.silentDemo) {
+      setTimeout(() => sayJp(step.speak), 180);
+    }
+    renderLessonFooter();
+    return;
+  }
+
+  if (step.kind === "listen_pick") {
+    const isShortOpt = step.options.every((o) => String(o.label).length <= 3);
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
+      <div class="audio-btn-group" style="margin: 4px 0 8px;">
+        <button type="button" class="big-speaker-btn" id="step-play-btn" aria-label="播放日文發音">🔊</button>
+        <button type="button" class="slow-turtle-btn" id="step-slow-btn" aria-label="慢速播放">🐢 慢速</button>
+      </div>
+      <div class="options-grid">
+        ${step.options
+          .map(
+            (opt, idx) => `
+              <button type="button" class="option-card" data-opt-id="${escapeHtml(opt.id)}" data-opt-speak="${escapeHtml(opt.speak || "")}">
+                <span class="option-key">${idx + 1}</span>
+                <span class="option-label ${isShortOpt ? "" : "is-text"}">${escapeHtml(opt.label)}</span>
+                ${opt.sub ? `<span class="option-sub">${escapeHtml(opt.sub)}</span>` : ""}
+              </button>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+    bindChoiceStage(step);
+    if (step.speak && !session.silentDemo) {
+      setTimeout(() => sayJp(step.speak), 180);
+    }
+    renderLessonFooter();
+    return;
+  }
+
+  if (step.kind === "choice") {
+    const isLongHero = String(step.heroText || "").length > 4;
+    const isShortOpt = step.options.every((o) => String(o.label).length <= 4);
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
+      <div class="prompt-hero-card">
+        <div class="prompt-hero-text ${isLongHero ? "is-sentence" : ""}">${escapeHtml(step.heroText)}</div>
+        ${step.speak ? `<button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊</button>` : ""}
+      </div>
+      <div class="options-grid">
+        ${step.options
+          .map(
+            (opt, idx) => `
+              <button type="button" class="option-card" data-opt-id="${escapeHtml(opt.id)}" data-opt-speak="${escapeHtml(opt.speak || "")}">
+                <span class="option-key">${idx + 1}</span>
+                <span class="option-label ${isShortOpt ? "" : "is-text"}">${escapeHtml(opt.label)}</span>
+                ${opt.sub ? `<span class="option-sub">${escapeHtml(opt.sub)}</span>` : ""}
+              </button>
+            `
+          )
+          .join("")}
+      </div>
+    `;
+    bindChoiceStage(step);
+    if (step.speak && !session.silentDemo) {
+      setTimeout(() => sayJp(step.speak), 180);
+    }
+    renderLessonFooter();
+    return;
+  }
+
+  if (step.kind === "match_pairs") {
+    const leftList = [...step.pairs];
+    const rightList = [...step.pairs].sort(() => Math.random() - 0.5);
+    session.matchState = {
+      leftList,
+      rightList,
+      selectedLeft: null,
+      selectedRight: null,
+      matchedIds: new Set()
+    };
+
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
+      <div class="match-grid">
+        <div class="match-col" id="match-left-col">
+          ${leftList
+            .map(
+              (p) => `<button type="button" class="match-tile" data-side="left" data-pair-id="${escapeHtml(p.id)}" data-speak="${escapeHtml(p.speak || "")}">${escapeHtml(p.left)}</button>`
+            )
+            .join("")}
+        </div>
+        <div class="match-col" id="match-right-col">
+          ${rightList
+            .map(
+              (p) => `<button type="button" class="match-tile" data-side="right" data-pair-id="${escapeHtml(p.id)}">${escapeHtml(p.right)}</button>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    stage.querySelectorAll(".match-tile").forEach((tile) => {
+      tile.addEventListener("click", () => handleMatchTap(tile, step));
+    });
+    renderLessonFooter();
+    return;
+  }
+
+  if (step.kind === "word_bank") {
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
+      <div class="audio-btn-group" style="justify-content:flex-start;">
+        <button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊 聽這句歌詞</button>
+        <button type="button" class="btn-3d btn-ghost btn-sm" id="step-slow-btn">🐢 慢速聽</button>
+      </div>
+      <div class="wordbank-answer-tray" id="wb-tray">
+        <span class="tray-placeholder">點選下方的日文積木，照順序排到這裡 👇</span>
+      </div>
+      <div class="wordbank-pool" id="wb-pool"></div>
+    `;
+    document.getElementById("step-play-btn")?.addEventListener("click", () => sayJp(step.speak));
+    document.getElementById("step-slow-btn")?.addEventListener("click", () => sayJp(step.speak, true));
+    renderWordBankChips(step);
+    if (step.speak && !session.silentDemo) {
+      setTimeout(() => sayJp(step.speak), 200);
+    }
+    renderLessonFooter();
+    return;
+  }
+
+  if (step.kind === "trace") {
+    stage.innerHTML = `
+      <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
+      <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
+      <div class="trace-wrap">
+        <div class="trace-canvas-box">
+          <canvas id="lesson-trace-canvas" width="240" height="240"></canvas>
+        </div>
+        <div class="trace-tools">
+          <button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊 聽發音</button>
+          <button type="button" class="btn-3d btn-ghost btn-sm" id="step-clear-trace">🧽 重寫</button>
+        </div>
+        <div class="intro-tip" style="max-width:440px;">💡 ${escapeHtml(step.tip)}</div>
+      </div>
+    `;
+    const canvas = document.getElementById("lesson-trace-canvas");
+    const tracer = attachTraceCanvas(canvas, step.char, () => {
+      if (!session.traceDone) {
+        session.traceDone = true;
+        renderLessonFooter();
+      }
+    });
+    document.getElementById("step-play-btn")?.addEventListener("click", () => sayJp(step.speak));
+    document.getElementById("step-clear-trace")?.addEventListener("click", () => {
+      tracer.clear();
+      session.traceDone = false;
+      renderLessonFooter();
+    });
+    if (step.speak && !session.silentDemo) {
+      setTimeout(() => sayJp(step.speak), 180);
+    }
+    renderLessonFooter();
+  }
+}
+
+function bindChoiceStage(step) {
+  document.getElementById("step-play-btn")?.addEventListener("click", () => sayJp(step.speak));
+  document.getElementById("step-slow-btn")?.addEventListener("click", () => sayJp(step.speak, true));
+  document.querySelectorAll("#lesson-stage .option-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      if (!session || session.phase !== "answering") return;
+      session.selectedId = card.dataset.optId;
+      playNoteSound("pop");
+      if (card.dataset.optSpeak) sayJp(card.dataset.optSpeak);
+      document.querySelectorAll("#lesson-stage .option-card").forEach((c) => {
+        c.classList.toggle("is-selected", c === card);
+      });
+      renderLessonFooter();
+    });
+  });
+}
+
+function handleMatchTap(tile, step) {
+  if (!session || session.phase !== "answering" || !session.matchState) return;
+  const ms = session.matchState;
+  const side = tile.dataset.side;
+  const pid = tile.dataset.pairId;
+  if (ms.matchedIds.has(pid)) return;
+
+  if (side === "left" && tile.dataset.speak) sayJp(tile.dataset.speak);
+  playNoteSound("pop");
+
+  if (side === "left") {
+    ms.selectedLeft = pid;
+  } else {
+    ms.selectedRight = pid;
+  }
+
+  // 更新選取外觀
+  document.querySelectorAll("#match-left-col .match-tile").forEach((el) => {
+    el.classList.toggle("is-selected", el.dataset.pairId === ms.selectedLeft && !ms.matchedIds.has(el.dataset.pairId));
+  });
+  document.querySelectorAll("#match-right-col .match-tile").forEach((el) => {
+    el.classList.toggle("is-selected", el.dataset.pairId === ms.selectedRight && !ms.matchedIds.has(el.dataset.pairId));
+  });
+
+  // 兩邊都有選時檢查配對
+  if (ms.selectedLeft && ms.selectedRight) {
+    const lId = ms.selectedLeft;
+    const rId = ms.selectedRight;
+    ms.selectedLeft = null;
+    ms.selectedRight = null;
+
+    if (lId === rId) {
+      ms.matchedIds.add(lId);
+      session.combo += 1;
+      session.maxCombo = Math.max(session.maxCombo, session.combo);
+      playNoteSound("perfect", session.combo);
+      document.querySelectorAll(`.match-tile[data-pair-id="${CSS.escape(lId)}"]`).forEach((el) => {
+        el.classList.remove("is-selected");
+        el.classList.add("is-matched");
+      });
+
+      if (ms.matchedIds.size === step.pairs.length) {
+        session.attempts += 1;
+        session.correctCount += 1;
+        session.phase = "feedback";
+        session.feedback = {
+          ok: true,
+          title: "🎉 4 組配對全部消光光！",
+          sub: "節奏超順手，記憶力又升級啦！"
+        };
+        renderLessonFooter();
+      }
+    } else {
+      session.combo = 0;
+      playNoteSound("miss");
+      const lEl = document.querySelector(`#match-left-col .match-tile[data-pair-id="${CSS.escape(lId)}"]`);
+      const rEl = document.querySelector(`#match-right-col .match-tile[data-pair-id="${CSS.escape(rId)}"]`);
+      [lEl, rEl].forEach((el) => {
+        if (!el) return;
+        el.classList.remove("is-selected");
+        el.classList.add("is-shake");
+        setTimeout(() => el.classList.remove("is-shake"), 360);
+      });
+    }
+  }
+}
+
+function renderWordBankChips(step) {
+  const tray = document.getElementById("wb-tray");
+  const pool = document.getElementById("wb-pool");
+  if (!tray || !pool || !session) return;
+
+  if (session.bankPicked.length === 0) {
+    tray.innerHTML = `<span class="tray-placeholder">點選下方的日文積木，照順序排到這裡 👇</span>`;
+  } else {
+    tray.innerHTML = session.bankPicked
+      .map(
+        (bankIdx, pos) =>
+          `<button type="button" class="bank-chip in-tray" data-remove-pos="${pos}">${escapeHtml(step.bank[bankIdx])}</button>`
+      )
+      .join("");
+  }
+
+  const pickedSet = new Set(session.bankPicked);
+  pool.innerHTML = step.bank
+    .map(
+      (tok, idx) =>
+        `<button type="button" class="bank-chip ${pickedSet.has(idx) ? "is-used" : ""}" data-pick-idx="${idx}">${escapeHtml(tok)}</button>`
+    )
+    .join("");
+
+  tray.querySelectorAll("[data-remove-pos]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (session.phase !== "answering") return;
+      const pos = Number(btn.dataset.removePos);
+      session.bankPicked.splice(pos, 1);
+      playNoteSound("pop");
+      renderWordBankChips(step);
+      renderLessonFooter();
+    });
+  });
+
+  pool.querySelectorAll("[data-pick-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (session.phase !== "answering") return;
+      const idx = Number(btn.dataset.pickIdx);
+      if (session.bankPicked.includes(idx)) return;
+      session.bankPicked.push(idx);
+      playNoteSound("pop");
+      sayJp(step.bank[idx]);
+      renderWordBankChips(step);
+      renderLessonFooter();
+    });
+  });
+}
+
+function renderLessonFooter() {
+  if (!session) return;
+  const footer = document.getElementById("lesson-footer");
+  const inner = document.getElementById("lesson-footer-inner");
+  if (!footer || !inner) return;
+
+  footer.classList.remove("is-correct", "is-wrong");
+
+  if (session.phase === "complete") {
+    inner.innerHTML = `
+      <div class="footer-hint">🌟 進度已自動存檔！</div>
+      <button type="button" class="btn-3d btn-primary" id="lesson-finish-btn">回到路線，解鎖下一關 →</button>
+    `;
+    document.getElementById("lesson-finish-btn")?.addEventListener("click", () => closeLessonModal(true));
+    return;
+  }
+
+  const step = session.steps[session.index];
+
+  if (session.phase === "feedback" && session.feedback) {
+    const ok = session.feedback.ok;
+    footer.classList.add(ok ? "is-correct" : "is-wrong");
+    inner.innerHTML = `
+      <div class="feedback-block">
+        <div class="feedback-icon">${ok ? "✅" : "💡"}</div>
+        <div>
+          <div class="feedback-title">${escapeHtml(session.feedback.title)}</div>
+          <div class="feedback-sub">${escapeHtml(session.feedback.sub)}</div>
+        </div>
+      </div>
+      <button type="button" class="btn-3d ${ok ? "btn-ok" : "btn-err"}" id="lesson-next-btn">
+        ${ok ? "繼續 →" : "我知道了，繼續 →"}
+      </button>
+    `;
+    document.getElementById("lesson-next-btn")?.addEventListener("click", advanceStep);
+    return;
+  }
+
+  // Answering phase
+  if (step.kind === "intro") {
+    inner.innerHTML = `
+      <div class="footer-hint">🔊 多聽幾次發音再繼續也沒關係！</div>
+      <button type="button" class="btn-3d btn-primary" id="lesson-intro-next">我記住了，繼續 →</button>
+    `;
+    document.getElementById("lesson-intro-next")?.addEventListener("click", () => {
+      recordMastery(step);
+      playNoteSound("pop");
+      advanceStep();
+    });
+    return;
+  }
+
+  if (step.kind === "match_pairs") {
+    const donePairs = session.matchState ? session.matchState.matchedIds.size : 0;
+    const totalPairs = step.pairs.length;
+    inner.innerHTML = `
+      <div class="footer-hint">✨ 已消除 ${donePairs} / ${totalPairs} 組配對</div>
+      <button type="button" class="btn-3d btn-ghost" disabled>配對完成自動過關</button>
+    `;
+    return;
+  }
+
+  if (step.kind === "trace") {
+    inner.innerHTML = `
+      <div class="footer-hint">✍️ 用滑鼠或手指在框裡描寫一次即可過關</div>
+      <button type="button" class="btn-3d btn-primary" id="lesson-trace-submit" ${session.traceDone ? "" : "disabled"}>我寫好了！</button>
+    `;
+    document.getElementById("lesson-trace-submit")?.addEventListener("click", () => {
+      state.writeCount = (state.writeCount || 0) + 1;
+      recordMastery(step);
+      session.attempts += 1;
+      session.correctCount += 1;
+      session.combo += 1;
+      session.maxCombo = Math.max(session.maxCombo, session.combo);
+      playNoteSound("perfect", session.combo);
+      session.phase = "feedback";
+      session.feedback = {
+        ok: true,
+        title: "✍️ 寫得好工整！手寫記憶力 UP!",
+        sub: `記住「${step.char}」的樣子囉！`
+      };
+      renderLessonFooter();
+    });
+    return;
+  }
+
+  // listen_pick / choice / word_bank
+  const ready =
+    step.kind === "word_bank" ? session.bankPicked.length > 0 : session.selectedId !== null;
+  const hintHtml =
+    step.kind === "word_bank"
+      ? `🧩 點上方已排積木可放回，按 <kbd>Enter</kbd> 檢查答案`
+      : `⌨️ 可按 <kbd>1</kbd>～<kbd>4</kbd> 選卡、<kbd>Enter</kbd> 送出`;
+  inner.innerHTML = `
+    <div class="footer-hint">${hintHtml}</div>
+    <button type="button" class="btn-3d btn-primary" id="lesson-check-btn" ${ready ? "" : "disabled"}>檢查答案</button>
+  `;
+  document.getElementById("lesson-check-btn")?.addEventListener("click", checkCurrentAnswer);
+}
+
+function recordMastery(step) {
+  if (step.masterKana) state.kanaMastered[step.masterKana] = true;
+  if (step.masterVocab) state.vocabMastered[step.masterVocab] = true;
+  if (step.solveGrammar) state.grammarSolved[step.solveGrammar] = true;
+}
+
+function checkCurrentAnswer() {
+  if (!session || session.phase !== "answering") return;
+  const step = session.steps[session.index];
+
+  let isCorrect = false;
+  if (step.kind === "listen_pick" || step.kind === "choice") {
+    if (session.selectedId === null) return;
+    isCorrect = session.selectedId === step.answerId;
+    document.querySelectorAll("#lesson-stage .option-card").forEach((c) => {
+      c.disabled = true;
+      if (c.dataset.optId === step.answerId) c.classList.add("is-correct");
+      else if (c.dataset.optId === session.selectedId && !isCorrect) c.classList.add("is-wrong");
+    });
+  } else if (step.kind === "word_bank") {
+    if (session.bankPicked.length === 0) return;
+    const pickedTokens = session.bankPicked.map((i) => step.bank[i]);
+    isCorrect = pickedTokens.join("") === step.answerTokens.join("");
+  }
+
+  session.attempts += 1;
+  session.phase = "feedback";
+
+  if (isCorrect) {
+    session.correctCount += 1;
+    session.combo += 1;
+    session.maxCombo = Math.max(session.maxCombo, session.combo);
+    recordMastery(step);
+    playNoteSound("perfect", session.combo);
+    if (step.answerSpeak) setTimeout(() => sayJp(step.answerSpeak), 160);
+    const praises = ["🎉 太棒了！PERFECT!", "✨ 超級準！節奏滿分！", "💚 秒答成功！初音為你拍手！"];
+    session.feedback = {
+      ok: true,
+      title: praises[session.combo % praises.length],
+      sub: step.explain || `正解：${step.answerDisplay}`
+    };
+  } else {
+    session.combo = 0;
+    session.hearts = Math.max(1, session.hearts - 1);
+    playNoteSound("miss");
+    const speakTarget = step.answerSpeak || step.speak;
+    if (speakTarget) setTimeout(() => sayJp(speakTarget, true), 180);
+
+    // 多鄰國溫柔複習機制：錯題自動排到本關最後再練一次，保證 100% 學會過關！
+    if (!step._isRetry) {
+      session.steps.push({ ...step, _isRetry: true });
+    }
+
+    session.feedback = {
+      ok: false,
+      title: `正解是：${step.answerDisplay}`,
+      sub: `${step.explain || "沒關係，多聽一次馬上就記住！"}（待會會再出來幫你複習喔 💪）`
+    };
+  }
+
+  updateLessonTopbar();
+  renderLessonFooter();
+}
+
+function advanceStep() {
+  if (!session) return;
+  session.index += 1;
+  renderLessonStep();
+}
+
+function renderLessonComplete() {
+  if (!session) return;
+  session.phase = "complete";
+  updateLessonTopbar();
+
+  const alreadyCleared = Boolean(state.completedLessons[session.lesson.id]);
+  const accuracy = session.attempts > 0 ? Math.round((session.correctCount / session.attempts) * 100) : 100;
+  const earnedExp = alreadyCleared ? 15 : 30;
+  const earnedNotes = alreadyCleared ? 8 : 15;
+
+  // 更新每日連勝與紀錄
+  const today = todayStr();
+  if (state.lastActiveDate !== today) {
+    state.streak = state.lastActiveDate === yesterdayStr() ? state.streak + 1 : Math.max(1, state.streak || 1);
+    state.lastActiveDate = today;
+  }
+  if (state.todayDate !== today) {
+    state.todayDate = today;
+    state.todayLessons = 0;
+  }
+  state.todayLessons += 1;
+  state.exp += earnedExp;
+  state.notes += earnedNotes;
+  state.bestCombo = Math.max(state.bestCombo || 0, session.maxCombo || 0);
+  if (accuracy === 100) state.fullCombos = (state.fullCombos || 0) + 1;
+
+  state.completedLessons[session.lesson.id] = {
+    clearedAt: today,
+    accuracy,
+    stars: accuracy >= 90 ? 3 : accuracy >= 75 ? 2 : 1
+  };
+  saveState();
+  syncChromeUI();
+  playNoteSound("fullcombo");
+
+  const stage = document.getElementById("lesson-stage");
+  if (stage) {
+    stage.innerHTML = `
+      <div class="celebration-view">
+        <div class="celebration-avatar-wrap">
+          <img src="./assets/mascot.jpg" alt="初音小老師慶祝" class="celebration-avatar" />
+        </div>
+        <h2 class="celebration-title">🎉 關卡完成！FULL CLEAR!</h2>
+        <div style="font-size:16px;font-weight:800;color:var(--text-muted);">
+          ${escapeHtml(shortLessonName(session.lesson.title))} — 喬喬超棒的！
+        </div>
+        <div class="celebration-stats">
+          <div class="cel-card c-gold">
+            <div class="cel-label">獲得經驗值</div>
+            <div class="cel-val">⚡ +${earnedExp}</div>
+          </div>
+          <div class="cel-card c-teal">
+            <div class="cel-label">本關準確率</div>
+            <div class="cel-val">🎯 ${accuracy}%</div>
+          </div>
+          <div class="cel-card c-pink">
+            <div class="cel-label">音符獎勵</div>
+            <div class="cel-val">🎵 +${earnedNotes}</div>
+          </div>
+        </div>
+        <div style="font-size:14.5px;font-weight:800;color:var(--brand-dark);">
+          🔥 連續學習第 ${state.streak} 天！今天已完成 ${state.todayLessons} 關！
+        </div>
+      </div>
+    `;
+  }
+
+  renderLessonFooter();
+}
+
+/* ==========================================================================
+   Guided Tracing Canvas Helper (Mouse + Touch + Apple Pencil)
+   ========================================================================== */
+function attachTraceCanvas(canvas, charText, onStroke) {
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  let drawing = false;
+
+  function drawGuide() {
+    ctx.clearRect(0, 0, W, H);
+    // 十字虛線輔助格
+    ctx.save();
+    ctx.strokeStyle = "rgba(20, 184, 166, 0.25)";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(W / 2, 12);
+    ctx.lineTo(W / 2, H - 12);
+    ctx.moveTo(12, H / 2);
+    ctx.lineTo(W - 12, H / 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 淡綠色大字範
+    ctx.save();
+    ctx.fillStyle = "rgba(20, 184, 166, 0.20)";
+    ctx.font = `800 156px "M PLUS Rounded 1c", "Noto Sans TC", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(charText, W / 2, H / 2 + 8);
+    ctx.restore();
+  }
+
+  function getPos(ev) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((ev.clientX - rect.left) / rect.width) * W,
+      y: ((ev.clientY - rect.top) / rect.height) * H
+    };
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    drawing = true;
+    const p = getPos(ev);
+    ctx.strokeStyle = "#0d9488";
+    ctx.lineWidth = 11;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    onStroke();
+  });
+
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!drawing) return;
+    const p = getPos(ev);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  });
+
+  const endDraw = () => {
+    drawing = false;
+  };
+  canvas.addEventListener("pointerup", endDraw);
+  canvas.addEventListener("pointercancel", endDraw);
+
+  drawGuide();
+  return { clear: drawGuide };
+}
+
+/* ==========================================================================
+   Global Event Bindings & Bootstrap
+   ========================================================================== */
+function bindGlobalEvents() {
+  // 3-tab nav
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      playNoteSound("pop");
+      switchView(btn.dataset.view);
+    });
+  });
+
+  // Speed toggle (mobile + desktop)
+  for (const id of ["m-speed-btn", "d-speed-btn"]) {
+    document.getElementById(id)?.addEventListener("click", () => {
+      state.slowMode = !state.slowMode;
+      saveState();
+      syncChromeUI();
+      showToast(state.slowMode ? "🐢 已切換慢速朗讀（更清楚聽每個音節！）" : "🔊 已切換正常朗讀語速");
+    });
+  }
+
+  // Kana script switch
+  document.querySelectorAll(".script-switch .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      kanaScriptTab = btn.dataset.script;
+      document.querySelectorAll(".script-switch .seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+      playNoteSound("pop");
+      renderKanaTab();
+    });
+  });
+
+  // Lesson exit
+  document.getElementById("lesson-close-btn")?.addEventListener("click", () => {
+    closeLessonModal(false);
+  });
+
+  // Sheet overlays close
+  for (const [overlayId, closeId] of [
+    ["guide-modal", "guide-close"],
+    ["kana-drawer", "kana-drawer-close"]
+  ]) {
+    const overlay = document.getElementById(overlayId);
+    document.getElementById(closeId)?.addEventListener("click", () => {
+      overlay?.classList.remove("is-open");
+      overlay?.setAttribute("aria-hidden", "true");
+    });
+    overlay?.addEventListener("click", (ev) => {
+      if (ev.target === overlay) {
+        overlay.classList.remove("is-open");
+        overlay.setAttribute("aria-hidden", "true");
+      }
+    });
+  }
+
+  // Keyboard shortcuts inside Lesson Player
+  window.addEventListener("keydown", (ev) => {
+    if (!session) return;
+    const step = session.steps[session.index];
+
+    if (ev.key === "Escape") {
+      closeLessonModal(false);
+      return;
+    }
+
+    if ((ev.key === "r" || ev.key === "R") && step?.speak) {
+      sayJp(step.speak);
+      return;
+    }
+
+    if (session.phase === "answering" && (step?.kind === "listen_pick" || step?.kind === "choice")) {
+      const n = Number(ev.key);
+      if (n >= 1 && n <= 4) {
+        const cards = document.querySelectorAll("#lesson-stage .option-card");
+        cards[n - 1]?.click();
+        return;
+      }
+    }
+
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (session.phase === "complete") {
+        closeLessonModal(true);
+      } else if (session.phase === "feedback") {
+        advanceStep();
+      } else if (step?.kind === "intro") {
+        document.getElementById("lesson-intro-next")?.click();
+      } else if (step?.kind === "trace" && session.traceDone) {
+        document.getElementById("lesson-trace-submit")?.click();
+      } else {
+        checkCurrentAnswer();
+      }
+    }
+  });
+}
+
+function init() {
+  bindGlobalEvents();
+  syncChromeUI();
+  renderPath();
+
+  // 支援 URL 預覽／自動化測試參數 (?tab=kana / ?demoLesson=u1_l1&demoStep=2)
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get("tab");
+  if (tab === "kana" || tab === "profile") {
+    switchView(tab);
+  }
+  const demoLesson = params.get("demoLesson");
+  if (demoLesson) {
+    const stepIdx = Number(params.get("demoStep") || "0");
+    startLesson(demoLesson, stepIdx, true);
+  }
+}
+
+init();
