@@ -4,7 +4,7 @@
 import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js";
 import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js";
 import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js";
-import { speakJapanese, playNoteSound, getVoiceStatus } from "./audio.js";
+import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio } from "./audio.js";
 
 const STORAGE_V2 = "qiaoqiao_miku_jp_v2";
 const STORAGE_V1 = "qiaoqiao_miku_jp_v1";
@@ -110,7 +110,12 @@ function getSpeakRate(forceSlow = false) {
 
 function sayJp(text, forceSlow = false) {
   if (!text) return;
-  speakJapanese(text, { rate: getSpeakRate(forceSlow), pitch: 1.08 });
+  unlockAudioSystem();
+  speakJapanese(text, {
+    rate: getSpeakRate(forceSlow),
+    pitch: 1.08,
+    onBlocked: () => showToast("🔊 請點一下喇叭按鈕並確認手機「媒體音量」已開啟喔！")
+  });
 }
 
 function showToast(msg) {
@@ -229,7 +234,7 @@ function syncChromeUI() {
   const voiceText = document.getElementById("voice-status-text");
   if (voiceText) {
     const vs = getVoiceStatus();
-    voiceText.textContent = vs.ok ? "日語發音就緒" : "音效模式";
+    voiceText.textContent = vs.ok ? vs.name : "音效模式";
   }
 }
 
@@ -712,6 +717,13 @@ function renderProfile() {
         <h2>⚙️ 學習設定與家長進度備份</h2>
         <div class="toggle-row">
           <div>
+            <div style="font-weight:900;font-size:15px;">🔊 測試手機日文發音與音效</div>
+            <div style="font-size:12.5px;color:var(--text-muted);font-weight:600;">若手機沒聲音，請確認側邊「媒體音量」已調高後點右邊試聽</div>
+          </div>
+          <button type="button" class="btn-3d btn-sky btn-sm" id="test-audio-btn">🔊 試聽聲音</button>
+        </div>
+        <div class="toggle-row">
+          <div>
             <div style="font-weight:900;font-size:15px;">🔓 自由跳關探索模式</div>
             <div style="font-size:12.5px;color:var(--text-muted);font-weight:600;">開啟後可直接點選全部 32 關試玩；關閉則恢復多鄰國單向循序解鎖</div>
           </div>
@@ -745,6 +757,13 @@ function renderProfile() {
       saveState();
       sayJp(btn.dataset.sayKw);
     });
+  });
+
+  document.getElementById("test-audio-btn")?.addEventListener("click", () => {
+    unlockAudioSystem();
+    playNoteSound("perfect", 3);
+    sayJp("こんにちは！きょうもいっしょにがんばろうね！");
+    showToast("🔊 正在播放初音日語語音，請確認手機媒體音量喔！");
   });
 
   document.getElementById("toggle-unlock-all")?.addEventListener("click", () => {
@@ -802,6 +821,7 @@ function startLesson(lessonId, jumpStepIdx = 0, silentDemo = false) {
   if (!lesson) return;
 
   const steps = buildLessonSteps(lesson);
+  preloadLessonAudio(steps);
   const clampedIdx = Math.max(0, Math.min(jumpStepIdx, steps.length - 1));
 
   session = {
@@ -837,7 +857,7 @@ function closeLessonModal(scrollToNext = false) {
   modal.classList.remove("is-open");
   modal.setAttribute("aria-hidden", "true");
   document.body.style.overflow = "";
-  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  stopJapaneseAudio();
   syncChromeUI();
   renderPath();
 
@@ -989,7 +1009,7 @@ function renderLessonStep() {
       document.getElementById("step-ex-btn")?.addEventListener("click", () => sayJp(step.exampleSpeak));
     }
     if (step.speak && !session.silentDemo) {
-      setTimeout(() => sayJp(step.speak), 180);
+      sayJp(step.speak);
     }
     renderLessonFooter();
     return;
@@ -1020,7 +1040,7 @@ function renderLessonStep() {
     `;
     bindChoiceStage(step);
     if (step.speak && !session.silentDemo) {
-      setTimeout(() => sayJp(step.speak), 180);
+      sayJp(step.speak);
     }
     renderLessonFooter();
     return;
@@ -1052,7 +1072,7 @@ function renderLessonStep() {
     `;
     bindChoiceStage(step);
     if (step.speak && !session.silentDemo) {
-      setTimeout(() => sayJp(step.speak), 180);
+      sayJp(step.speak);
     }
     renderLessonFooter();
     return;
@@ -1114,7 +1134,7 @@ function renderLessonStep() {
     document.getElementById("step-slow-btn")?.addEventListener("click", () => sayJp(step.speak, true));
     renderWordBankChips(step);
     if (step.speak && !session.silentDemo) {
-      setTimeout(() => sayJp(step.speak), 200);
+      sayJp(step.speak);
     }
     renderLessonFooter();
     return;
@@ -1149,7 +1169,7 @@ function renderLessonStep() {
       renderLessonFooter();
     });
     if (step.speak && !session.silentDemo) {
-      setTimeout(() => sayJp(step.speak), 180);
+      sayJp(step.speak);
     }
     renderLessonFooter();
   }
@@ -1428,7 +1448,7 @@ function checkCurrentAnswer() {
     session.maxCombo = Math.max(session.maxCombo, session.combo);
     recordMastery(step);
     playNoteSound("perfect", session.combo);
-    if (step.answerSpeak) setTimeout(() => sayJp(step.answerSpeak), 160);
+    if (step.answerSpeak) sayJp(step.answerSpeak);
     const praises = ["🎉 太棒了！PERFECT!", "✨ 超級準！節奏滿分！", "💚 秒答成功！初音為你拍手！"];
     const buddyCheers = [
       "耶～答對啦！喬喬的耳朵越來越厲害囉 💚✨",
@@ -1446,7 +1466,7 @@ function checkCurrentAnswer() {
     session.hearts = Math.max(1, session.hearts - 1);
     playNoteSound("miss");
     const speakTarget = step.answerSpeak || step.speak;
-    if (speakTarget) setTimeout(() => sayJp(speakTarget, true), 180);
+    if (speakTarget) sayJp(speakTarget, true);
 
     // 多鄰國溫柔複習機制：錯題自動排到本關最後再練一次，保證 100% 學會過關！
     if (!step._isRetry) {
@@ -1626,12 +1646,14 @@ function bindGlobalEvents() {
     });
   });
 
-  // Speed toggle (mobile + desktop)
+  // Speed toggle (mobile + desktop) — plays confirmation chime + Japanese voice test!
   for (const id of ["m-speed-btn", "d-speed-btn"]) {
     document.getElementById(id)?.addEventListener("click", () => {
       state.slowMode = !state.slowMode;
       saveState();
       syncChromeUI();
+      playNoteSound("pop");
+      sayJp("あ", state.slowMode);
       showToast(state.slowMode ? "🐢 已切換慢速朗讀（更清楚聽每個音節！）" : "🔊 已切換正常朗讀語速");
     });
   }
