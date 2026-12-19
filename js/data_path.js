@@ -1,14 +1,14 @@
 /**
  * 喬喬的初音日文音樂學園 v2 — 多鄰國風格「單一路線」8 大單元 × 32 關循序課程引擎
  * 每關 2～3 分鐘（6～8 步節奏練習），融合：
- * 1. intro (新字初見卡)
+ * 1. intro (新字日常圖卡)
  * 2. listen_pick (聽音選字／聽音選詞)
  * 3. match_pairs (4x4 配對消消樂)
- * 4. word_bank (日文積木組句)
- * 5. trace (50 音描紅一筆練)
+ * 4. picture_pick (日常小物看圖認音)
+ * 5. word_bank (日文積木組句)
  */
-import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA } from "./data_kana.js?v=20261219e";
-import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS } from "./data_curriculum.js?v=20261219e";
+import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA } from "./data_kana.js?v=20261219f";
+import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS } from "./data_curriculum.js?v=20261219f";
 
 const kanaMap = Object.fromEntries(BASIC_KANA.map((k) => [k.h, k]));
 const vocabById = Object.fromEntries(VOCAB_LIST.map((v) => [v.id, v]));
@@ -167,15 +167,16 @@ export function buildLessonSteps(lesson) {
     const items = lesson.chars.map((ch) => kanaMap[ch]).filter(Boolean);
     const chosen = items.length <= 5 ? [...items] : shuffle(items).slice(0, 5);
 
-    // Step 1-2: 2 張新字初見卡（輕量不煩悶）
+    // Step 1-2: 2 張新字日常小物圖卡（輕量好記！）
     chosen.slice(0, 2).forEach((k) => {
       steps.push({
         kind: "intro",
-        badge: isKata ? "新片假名認識" : "新平假名認識",
+        badge: isKata ? "新片假名圖卡" : "新平假名圖卡",
         main: isKata ? k.k : k.h,
         sub: `[${k.r}]  ${isKata ? `平假名：${k.h}` : `片假名：${k.k}`}`,
         speak: k.h,
         tip: k.mnemonic,
+        exampleIcon: isKata ? k.kIcon : k.icon,
         example: isKata ? `${k.kWord}（${k.kWordZh}）` : `${k.word}（${k.wordZh}）`,
         exampleSpeak: isKata ? k.kWord : k.word,
         masterKana: k.h
@@ -220,16 +221,42 @@ export function buildLessonSteps(lesson) {
       });
     }
 
-    // Step 7: 挑 1 個重點假名描紅手寫一次！
-    const traceTarget = chosen[0];
+    // Step 7: 日常小物看圖認音！（用真實生活小物＋發音記假名，取代手寫！）
+    const picTarget = chosen.find((k) => {
+      const w = isKata ? k.kWord : k.word;
+      const ch = isKata ? k.k : k.h;
+      return w && w.startsWith(ch);
+    }) || chosen[0];
+    const picWord = isKata ? picTarget.kWord : picTarget.word;
+    const picZh = isKata ? picTarget.kWordZh : picTarget.wordZh;
+    const picIcon = isKata ? picTarget.kIcon : picTarget.icon;
+    const targetGlyph = isKata ? picTarget.k : picTarget.h;
+    const maskedWord = picWord.startsWith(targetGlyph)
+      ? `[ ？ ] ${picWord.slice(targetGlyph.length)}`
+      : `${picWord}（裡面的 ${picTarget.r}）`;
+    const picDistractors = shuffle(BASIC_KANA.filter((x) => x.h !== picTarget.h)).slice(0, 3);
     steps.push({
-      kind: "trace",
-      badge: "✍️ 手寫一筆記更牢",
-      prompt: `跟著淡綠色字範描寫「${isKata ? traceTarget.k : traceTarget.h} (${traceTarget.r})」一次！`,
-      char: isKata ? traceTarget.k : traceTarget.h,
-      speak: traceTarget.h,
-      tip: traceTarget.mnemonic,
-      masterKana: traceTarget.h
+      kind: "picture_pick",
+      badge: "🖼️ 日常小物看圖認音",
+      prompt: picWord.startsWith(targetGlyph)
+        ? `看圖聽發音！「${picZh}」的第一個假名是哪個？`
+        : `看圖聽發音！「${picZh}」裡面有哪個假名？`,
+      picIcon,
+      picZh,
+      picWordMasked: maskedWord,
+      picWordFull: picWord,
+      speak: picWord,
+      answerSpeak: picWord,
+      options: shuffle([picTarget, ...picDistractors]).map((o) => ({
+        id: o.h,
+        label: isKata ? o.k : o.h,
+        sub: "",
+        speak: o.h
+      })),
+      answerId: picTarget.h,
+      answerDisplay: `${targetGlyph} (${picTarget.r}) → ${picIcon} ${picWord}（${picZh}）`,
+      explain: `記住日常小物：${picIcon} ${picWord} ＝ ${picZh}！`,
+      masterKana: picTarget.h
     });
 
     // Step 8: 聽音選羅馬音收尾

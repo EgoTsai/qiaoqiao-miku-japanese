@@ -697,7 +697,7 @@ export const ACHIEVEMENTS = [
   { id: "row_a", icon: "🌸", title: "母音小精靈", desc: "解鎖あ行 5 個平假名", check: (s) => ["あ","い","う","え","お"].every((k) => s.kanaMastered[k]) },
   { id: "kana_20", icon: "✨", title: "假名收集家", desc: "掌握 20 個 50 音", check: (s) => Object.keys(s.kanaMastered).length >= 20 },
   { id: "kana_all", icon: "👑", title: "50 音完全制霸", desc: "掌握全部 46 個基本 50 音", check: (s) => Object.keys(s.kanaMastered).length >= 46 },
-  { id: "first_write", icon: "✍️", title: "描紅小畫家", desc: "用手寫板完成 3 次假名描寫", check: (s) => (s.writeCount || 0) >= 3 },
+  { id: "first_write", icon: "🖼️", title: "日常圖卡記憶王", desc: "完成 3 題看圖認假名挑戰", check: (s) => ((s.pictureCount || 0) + (s.writeCount || 0)) >= 3 },
   { id: "vocab_10", icon: "📚", title: "歌詞詞彙庫", desc: "標記「秒懂」10 個單字", check: (s) => Object.keys(s.vocabMastered).length >= 10 },
   { id: "vocab_40", icon: "💎", title: "初音單字達人", desc: "標記「秒懂」40 個單字", check: (s) => Object.keys(s.vocabMastered).length >= 40 },
   { id: "combo_10", icon: "🎹", title: "10 COMBO!", desc: "在節奏聽音挑戰達成 10 連擊", check: (s) => (s.bestCombo || 0) >= 10 },

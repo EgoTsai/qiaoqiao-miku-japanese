@@ -1922,37 +1922,89 @@ html[data-theme="night"] .intro-example-btn { color: var(--brand); }
   background: var(--brand-soft);
 }
 
-/* Guided Kana Tracing Canvas */
-.trace-wrap {
+/* Everyday Object Picture Card Showcase */
+.picture-showcase {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 16px 20px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(20, 184, 166, 0.10), rgba(255, 92, 147, 0.08));
+  border: 2.5px solid var(--border);
+}
+
+.picture-icon-badge {
+  width: 92px;
+  height: 92px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 2.5px solid var(--border-strong);
+  box-shadow: 0 8px 20px rgba(20, 184, 166, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 52px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.picture-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.picture-zh {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--text);
+}
+
+.picture-masked {
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--brand-dark);
+  letter-spacing: 0.04em;
+}
+html[data-theme="night"] .picture-masked { color: var(--brand); }
+
+.kana-example-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kana-example-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 6px;
+  padding: 14px 10px;
+  border-radius: 18px;
+  background: var(--surface-soft);
+  border: 2px solid var(--border-strong);
+  border-bottom: 5px solid var(--border-strong);
+  text-align: center;
+  transition: transform 0.08s ease, border-color 0.14s ease;
 }
-
-.trace-canvas-box {
-  position: relative;
-  width: 244px;
-  height: 244px;
-  border-radius: 26px;
-  background: var(--surface);
-  border: 3px solid var(--brand);
-  box-shadow: 0 10px 26px rgba(20, 184, 166, 0.14);
-  overflow: hidden;
-  touch-action: none;
+.kana-example-card:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
-
-.trace-canvas-box canvas {
-  display: block;
-  width: 240px;
-  height: 240px;
-  cursor: crosshair;
+.kana-example-card:active {
+  transform: translateY(2px);
+  border-bottom-width: 3px;
 }
+.kana-example-emoji { font-size: 40px; line-height: 1.1; }
+.kana-example-word { font-size: 18px; font-weight: 900; color: var(--text); }
+.kana-example-zh { font-size: 13px; font-weight: 700; color: var(--text-muted); }
 
-.trace-tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.intro-example-emoji {
+  font-size: 24px;
+  line-height: 1;
 }
 
 /* Lesson Fixed Bottom Action / Feedback Footer */
@@ -2397,8 +2449,10 @@ html[data-theme="night"] .celebration-title { color: var(--brand); }
   .match-tile { min-height: 52px; padding: 8px 10px; font-size: 18px; border-radius: 15px; }
   .wordbank-answer-tray { min-height: 62px; padding: 10px 12px; gap: 8px; }
   .bank-chip { padding: 9px 14px; font-size: 16.5px; border-radius: 14px; }
-  .trace-canvas-box { width: 204px; height: 204px; border-radius: 22px; }
-  .trace-canvas-box canvas { width: 200px; height: 200px; }
+  .picture-showcase { padding: 12px 14px; gap: 14px; border-radius: 18px; }
+  .picture-icon-badge { width: 74px; height: 74px; font-size: 42px; border-radius: 18px; }
+  .picture-zh { font-size: 17px; }
+  .picture-masked { font-size: 20px; }
   .lesson-footer-inner {
     flex-direction: column;
     align-items: stretch;

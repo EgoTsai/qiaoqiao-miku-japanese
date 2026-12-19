@@ -4,7 +4,7 @@
  * 備援引擎：修復版 Web Speech API (ja-JP)
  * 音效引擎：支援行動裝置手勢解鎖與 suspend 續播的 Web Audio API 電子合成音效
  */
-import { AUDIO_MANIFEST } from "./audio_manifest.js?v=20261219e";
+import { AUDIO_MANIFEST } from "./audio_manifest.js?v=20261219f";
 
 let cachedJaVoice = null;
 let audioCtx = null;

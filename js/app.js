@@ -1,10 +1,10 @@
 /**
  * 喬喬的初音日文音樂學園 v2 — 多鄰國風格「單一路線・專注闖關」互動主程式
  */
-import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js?v=20261219e";
-import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js?v=20261219e";
-import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js?v=20261219e";
-import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio, isLineInAppBrowser } from "./audio.js?v=20261219e";
+import { BASIC_KANA, DAKUTEN_KANA, YOON_KANA, KANA_ROWS } from "./data_kana.js?v=20261219f";
+import { VOCAB_LIST, GRAMMAR_UNITS, PRACTICE_SONGS, CLASSIC_SONG_DECODERS, ACHIEVEMENTS, TITLES_BY_LEVEL } from "./data_curriculum.js?v=20261219f";
+import { PATH_UNITS, getAllLessonsFlat, buildLessonSteps } from "./data_path.js?v=20261219f";
+import { speakJapanese, stopJapaneseAudio, playNoteSound, getVoiceStatus, unlockAudioSystem, preloadLessonAudio, isLineInAppBrowser } from "./audio.js?v=20261219f";
 
 const STORAGE_V2 = "qiaoqiao_miku_jp_v2";
 const STORAGE_V1 = "qiaoqiao_miku_jp_v1";
@@ -44,6 +44,7 @@ function defaultState() {
     kanaMastered: {},
     vocabMastered: {},
     grammarSolved: {},
+    pictureCount: 0,
     writeCount: 0,
     bestCombo: 0,
     fullCombos: 0,
@@ -584,7 +585,7 @@ function openKanaDrawer(hChar, isKata) {
   const exWord = isKata ? k.kWord : k.word;
   const exZh = isKata ? k.kWordZh : k.wordZh;
 
-  titleEl.textContent = `${displayChar} [${k.r}]｜發音與手寫練習`;
+  titleEl.textContent = `${displayChar} [${k.r}]｜日常圖卡與發音`;
   bodyEl.innerHTML = `
     <div class="intro-card" style="padding:18px;">
       <div class="intro-main" style="font-size:64px;">${displayChar}</div>
@@ -592,36 +593,39 @@ function openKanaDrawer(hChar, isKata) {
       <div class="audio-btn-group">
         <button type="button" class="btn-3d btn-sky btn-sm" id="kd-play">🔊 聽發音</button>
         <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-slow">🐢 慢速聽</button>
-        <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-word">🎵 ${escapeHtml(exWord)}（${escapeHtml(exZh)}）</button>
       </div>
       <div class="intro-tip">💡 記憶口訣：${escapeHtml(k.mnemonic)}</div>
     </div>
 
-    <div class="trace-wrap">
-      <div style="font-weight:900;font-size:15px;">✍️ 跟著淡綠色字範描寫看看：</div>
-      <div class="trace-canvas-box">
-        <canvas id="kd-canvas" width="240" height="240"></canvas>
-      </div>
-      <div class="trace-tools">
-        <button type="button" class="btn-3d btn-ghost btn-sm" id="kd-clear">🧽 重寫</button>
-        <button type="button" class="btn-3d btn-primary btn-sm" id="kd-done">⭐ 我學會了！</button>
+    <div>
+      <div style="font-weight:900;font-size:15px;margin-bottom:8px;">🖼️ 日常小物圖卡範例（點卡片聽日文發音）：</div>
+      <div class="kana-example-grid">
+        <button type="button" class="kana-example-card" id="kd-hira-card">
+          <span class="kana-example-emoji">${k.icon || "🎵"}</span>
+          <span class="kana-example-word">${escapeHtml(k.word)}</span>
+          <span class="kana-example-zh">${escapeHtml(k.wordZh)} 🔊</span>
+        </button>
+        <button type="button" class="kana-example-card" id="kd-kata-card">
+          <span class="kana-example-emoji">${k.kIcon || "✨"}</span>
+          <span class="kana-example-word">${escapeHtml(k.kWord)}</span>
+          <span class="kana-example-zh">${escapeHtml(k.kWordZh)} 🔊</span>
+        </button>
       </div>
     </div>
+
+    <button type="button" class="btn-3d btn-primary btn-block" id="kd-done">⭐ 記住了！收藏這個音</button>
   `;
 
   drawer.classList.add("is-open");
   drawer.setAttribute("aria-hidden", "false");
 
-  const canvas = document.getElementById("kd-canvas");
-  const tracer = attachTraceCanvas(canvas, displayChar, () => {});
-
   document.getElementById("kd-play")?.addEventListener("click", () => sayJp(k.h));
   document.getElementById("kd-slow")?.addEventListener("click", () => sayJp(k.h, true));
-  document.getElementById("kd-word")?.addEventListener("click", () => sayJp(exWord));
-  document.getElementById("kd-clear")?.addEventListener("click", () => tracer.clear());
+  document.getElementById("kd-hira-card")?.addEventListener("click", () => { playNoteSound("pop"); sayJp(k.word); });
+  document.getElementById("kd-kata-card")?.addEventListener("click", () => { playNoteSound("pop"); sayJp(k.kWord); });
   document.getElementById("kd-done")?.addEventListener("click", () => {
     state.kanaMastered[k.h] = true;
-    state.writeCount = (state.writeCount || 0) + 1;
+    state.pictureCount = (state.pictureCount || 0) + 1;
     state.notes += 2;
     state.exp += 5;
     saveState();
@@ -964,8 +968,8 @@ function getStepBuddyPrompt(step) {
       return "配對消消樂時間！先點左邊、再點右邊把它們消光光 🎶";
     case "word_bank":
       return "聽完歌詞後，把下面的日文積木照順序排上去吧 🧩";
-    case "trace":
-      return "跟著淡綠色的字範慢慢描寫一次，寫完手就會記住囉 ✍️";
+    case "picture_pick":
+      return "看這張日常小物圖卡並聽聽發音，選出正確的假名吧 🖼️✨";
     default:
       return "我在旁邊陪你練習，照自己的節奏慢慢來喔 💚";
   }
@@ -1014,7 +1018,10 @@ function renderLessonStep() {
         <div class="intro-tip">💡 ${escapeHtml(step.tip)}</div>
         ${
           step.example
-            ? `<button type="button" class="intro-example-btn" id="step-ex-btn">${step.exampleSpeak ? "🎵 " : "📌 "}${escapeHtml(step.example)}</button>`
+            ? `<button type="button" class="intro-example-btn" id="step-ex-btn">
+                 <span class="intro-example-emoji">${step.exampleIcon || (step.exampleSpeak ? "🎵" : "📌")}</span>
+                 <span>${escapeHtml(step.example)}</span>
+               </button>`
             : ""
         }
       </div>
@@ -1158,34 +1165,35 @@ function renderLessonStep() {
     return;
   }
 
-  if (step.kind === "trace") {
+  if (step.kind === "picture_pick") {
     stage.innerHTML = `
       <div class="step-badge-row"><span class="step-badge">${escapeHtml(step.badge)}</span>${retryPill}</div>
       <h2 class="step-prompt">${escapeHtml(step.prompt)}</h2>
-      <div class="trace-wrap">
-        <div class="trace-canvas-box">
-          <canvas id="lesson-trace-canvas" width="240" height="240"></canvas>
+      <div class="picture-showcase">
+        <div class="picture-icon-badge" aria-hidden="true">${step.picIcon || "🎵"}</div>
+        <div class="picture-info">
+          <div class="picture-zh">${escapeHtml(step.picZh)}</div>
+          <div class="picture-masked">${escapeHtml(step.picWordMasked)}</div>
+          <div class="audio-btn-group" style="justify-content:flex-start;gap:8px;">
+            <button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊 聽單字</button>
+            <button type="button" class="btn-3d btn-ghost btn-sm" id="step-slow-btn">🐢 慢速</button>
+          </div>
         </div>
-        <div class="trace-tools">
-          <button type="button" class="btn-3d btn-sky btn-sm" id="step-play-btn">🔊 聽發音</button>
-          <button type="button" class="btn-3d btn-ghost btn-sm" id="step-clear-trace">🧽 重寫</button>
-        </div>
-        <div class="intro-tip" style="max-width:440px;">💡 ${escapeHtml(step.tip)}</div>
+      </div>
+      <div class="options-grid is-grid-2x2">
+        ${step.options
+          .map(
+            (opt, idx) => `
+              <button type="button" class="option-card" data-opt-id="${escapeHtml(opt.id)}" data-opt-speak="${escapeHtml(opt.speak || "")}">
+                <span class="option-key">${idx + 1}</span>
+                <span class="option-label">${escapeHtml(opt.label)}</span>
+              </button>
+            `
+          )
+          .join("")}
       </div>
     `;
-    const canvas = document.getElementById("lesson-trace-canvas");
-    const tracer = attachTraceCanvas(canvas, step.char, () => {
-      if (!session.traceDone) {
-        session.traceDone = true;
-        renderLessonFooter();
-      }
-    });
-    document.getElementById("step-play-btn")?.addEventListener("click", () => sayJp(step.speak));
-    document.getElementById("step-clear-trace")?.addEventListener("click", () => {
-      tracer.clear();
-      session.traceDone = false;
-      renderLessonFooter();
-    });
+    bindChoiceStage(step);
     if (step.speak && !session.silentDemo) {
       sayJp(step.speak);
     }
@@ -1393,32 +1401,7 @@ function renderLessonFooter() {
     return;
   }
 
-  if (step.kind === "trace") {
-    inner.innerHTML = `
-      <div class="footer-hint">✍️ 用滑鼠或手指在框裡描寫一次即可過關</div>
-      <button type="button" class="btn-3d btn-primary" id="lesson-trace-submit" ${session.traceDone ? "" : "disabled"}>我寫好了！</button>
-    `;
-    document.getElementById("lesson-trace-submit")?.addEventListener("click", () => {
-      state.writeCount = (state.writeCount || 0) + 1;
-      recordMastery(step);
-      session.attempts += 1;
-      session.correctCount += 1;
-      session.combo += 1;
-      session.maxCombo = Math.max(session.maxCombo, session.combo);
-      playNoteSound("perfect", session.combo);
-      session.phase = "feedback";
-      session.feedback = {
-        ok: true,
-        title: "✍️ 寫得好工整！手寫記憶力 UP!",
-        sub: `記住「${step.char}」的樣子囉！`
-      };
-      updateBuddy("happy", `寫得超漂亮的！「${step.char}」已經印在腦海裡囉 ✨`);
-      renderLessonFooter();
-    });
-    return;
-  }
-
-  // listen_pick / choice / word_bank
+  // listen_pick / choice / picture_pick / word_bank
   const ready =
     step.kind === "word_bank" ? session.bankPicked.length > 0 : session.selectedId !== null;
   const hintHtml =
@@ -1443,9 +1426,12 @@ function checkCurrentAnswer() {
   const step = session.steps[session.index];
 
   let isCorrect = false;
-  if (step.kind === "listen_pick" || step.kind === "choice") {
+  if (step.kind === "listen_pick" || step.kind === "choice" || step.kind === "picture_pick") {
     if (session.selectedId === null) return;
     isCorrect = session.selectedId === step.answerId;
+    if (isCorrect && step.kind === "picture_pick") {
+      state.pictureCount = (state.pictureCount || 0) + 1;
+    }
     document.querySelectorAll("#lesson-stage .option-card").forEach((c) => {
       c.disabled = true;
       if (c.dataset.optId === step.answerId) c.classList.add("is-correct");
@@ -1581,78 +1567,6 @@ function renderLessonComplete() {
 }
 
 /* ==========================================================================
-   Guided Tracing Canvas Helper (Mouse + Touch + Apple Pencil)
-   ========================================================================== */
-function attachTraceCanvas(canvas, charText, onStroke) {
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
-  let drawing = false;
-
-  function drawGuide() {
-    ctx.clearRect(0, 0, W, H);
-    // 十字虛線輔助格
-    ctx.save();
-    ctx.strokeStyle = "rgba(20, 184, 166, 0.25)";
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
-    ctx.beginPath();
-    ctx.moveTo(W / 2, 12);
-    ctx.lineTo(W / 2, H - 12);
-    ctx.moveTo(12, H / 2);
-    ctx.lineTo(W - 12, H / 2);
-    ctx.stroke();
-    ctx.restore();
-
-    // 淡綠色大字範
-    ctx.save();
-    ctx.fillStyle = "rgba(20, 184, 166, 0.20)";
-    ctx.font = `800 156px "M PLUS Rounded 1c", "Noto Sans TC", sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(charText, W / 2, H / 2 + 8);
-    ctx.restore();
-  }
-
-  function getPos(ev) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((ev.clientX - rect.left) / rect.width) * W,
-      y: ((ev.clientY - rect.top) / rect.height) * H
-    };
-  }
-
-  canvas.addEventListener("pointerdown", (ev) => {
-    canvas.setPointerCapture(ev.pointerId);
-    drawing = true;
-    const p = getPos(ev);
-    ctx.strokeStyle = "#0d9488";
-    ctx.lineWidth = 11;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    onStroke();
-  });
-
-  canvas.addEventListener("pointermove", (ev) => {
-    if (!drawing) return;
-    const p = getPos(ev);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-  });
-
-  const endDraw = () => {
-    drawing = false;
-  };
-  canvas.addEventListener("pointerup", endDraw);
-  canvas.addEventListener("pointercancel", endDraw);
-
-  drawGuide();
-  return { clear: drawGuide };
-}
-
-/* ==========================================================================
    Global Event Bindings & Bootstrap
    ========================================================================== */
 function bindGlobalEvents() {
@@ -1741,7 +1655,7 @@ function bindGlobalEvents() {
       return;
     }
 
-    if (session.phase === "answering" && (step?.kind === "listen_pick" || step?.kind === "choice")) {
+    if (session.phase === "answering" && (step?.kind === "listen_pick" || step?.kind === "choice" || step?.kind === "picture_pick")) {
       const n = Number(ev.key);
       if (n >= 1 && n <= 4) {
         const cards = document.querySelectorAll("#lesson-stage .option-card");
@@ -1758,8 +1672,6 @@ function bindGlobalEvents() {
         advanceStep();
       } else if (step?.kind === "intro") {
         document.getElementById("lesson-intro-next")?.click();
-      } else if (step?.kind === "trace" && session.traceDone) {
-        document.getElementById("lesson-trace-submit")?.click();
       } else {
         checkCurrentAnswer();
       }
